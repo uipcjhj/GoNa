@@ -1,10 +1,10 @@
 {
- "id": "/GoNa/sky-online-test/",
+ "id": "/GoNa/sky-adventure/online-test/",
  "name": "GONA's Sky Adventure",
  "short_name": "고나 스카이",
  "description": "아기 공룡 고나와 가족의 하늘 슈팅 대모험",
- "start_url": "/GoNa/sky-online-test/",
- "scope": "/GoNa/sky-online-test/",
+ "start_url": "/GoNa/sky-adventure/online-test/",
+ "scope": "/GoNa/sky-adventure/online-test/",
  "display": "standalone",
  "orientation": "portrait",
  "background_color": "#120a26",

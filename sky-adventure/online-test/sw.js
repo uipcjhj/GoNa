@@ -1,5 +1,5 @@
-/* GONA's Sky Adventure Service Worker — 자동 생성 (tools/sky-pwa.py) · 버전 d71e98fdac */
-const VER = 'd71e98fdac';
+/* GONA's Sky Adventure Service Worker — 자동 생성 (tools/sky-pwa.py) · 버전 96967f5035 */
+const VER = '96967f5035';
 const SHELL = ["./", "index.html", "manifest.webmanifest", "assets/Galmuri11-Bold-QdFGsJ3v.woff2", "assets/Galmuri11-DfQIlyDK.woff2", "assets/gowun-batang-400-1Tf0rc2a.woff2", "assets/gowun-batang-700-C81eor-a.woff2", "assets/index-MAiiADtN.js", "assets/index-nB2PDNSw.css", "assets/sky/v3-poop/title/keyart-tall.jpg", "assets/sky/v3-poop/title/keyart.jpg", "assets/sky/v3-poop/title/logo-v10.png", "assets/sky/v3-poop/title/logo-v9.png", "assets/sky/v3-poop/title/logo.png", "assets/sky/v3-poop/title/sub-v10.png", "assets/sky/v3-poop/title/sub/C1.png", "assets/sky/v3-poop/title/sub/C3.png", "assets/sky/v3-poop/title/sub/C4.png", "assets/sky/v3-poop/title/sub/K1.png", "assets/sky/v3-poop/title/sub/K2.png", "assets/sky/v3-poop/title/sub/K3.png", "assets/sky/v3-poop/title/sub/K4.png", "assets/sky/v3-poop/title/sub/P1.png", "assets/sky/v3-poop/manifest.json", "pwa/icon-192-v2.png", "pwa/apple-touch-icon-v2.png", "pwa/favicon-32-v2.png"];
 const CACHE = 'gona-sky-' + VER;
 self.addEventListener('install', (e) => {
