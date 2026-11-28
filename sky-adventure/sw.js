@@ -1,5 +1,5 @@
-/* GONA's Sky Adventure Service Worker — 자동 생성 (tools/sky-pwa.py) · 버전 43dc144e50 */
-const VER = '43dc144e50';
+/* GONA's Sky Adventure Service Worker — 자동 생성 (tools/sky-pwa.py) · 버전 9dc3c883b5 */
+const VER = '9dc3c883b5';
 const SHELL = ["./", "index.html", "manifest.webmanifest", "assets/Galmuri11-Bold-QdFGsJ3v.woff2", "assets/Galmuri11-DfQIlyDK.woff2", "assets/gowun-batang-400-1Tf0rc2a.woff2", "assets/gowun-batang-700-C81eor-a.woff2", "assets/index-nB2PDNSw.css", "assets/index-z81EdbW1.js", "assets/sky/v3-poop/title/keyart-tall.jpg", "assets/sky/v3-poop/title/keyart.jpg", "assets/sky/v3-poop/title/logo-v10.png", "assets/sky/v3-poop/title/logo-v9.png", "assets/sky/v3-poop/title/logo.png", "assets/sky/v3-poop/title/sub-v10.png", "assets/sky/v3-poop/title/sub/C1.png", "assets/sky/v3-poop/title/sub/C3.png", "assets/sky/v3-poop/title/sub/C4.png", "assets/sky/v3-poop/title/sub/K1.png", "assets/sky/v3-poop/title/sub/K2.png", "assets/sky/v3-poop/title/sub/K3.png", "assets/sky/v3-poop/title/sub/K4.png", "assets/sky/v3-poop/title/sub/P1.png", "assets/sky/v3-poop/manifest.json", "pwa/icon-192-v2.png", "pwa/apple-touch-icon-v2.png", "pwa/favicon-32-v2.png"];
 const CACHE = 'gona-sky-' + VER;
 self.addEventListener('install', (e) => {
@@ -25,7 +25,7 @@ self.addEventListener('message', (e) => {
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin) return;            // 온라인 서버(Supabase) 요청은 건드리지 않음
-  if (u.pathname.endsWith('/online-config.js')) {                                          // 온라인 설정: 항상 최신(인터넷 먼저)
+  if (u.pathname.endsWith('/online-config.js') || u.pathname.endsWith('/manifest.webmanifest')) {   // 온라인 설정 · 앱 식별 정보(manifest)                                          // 온라인 설정: 항상 최신(인터넷 먼저)
     e.respondWith(fetch(e.request).then((res) => { const cp = res.clone(); caches.open(CACHE).then((c) => c.put(e.request, cp)); return res; }).catch(() => caches.match(e.request)));
     return;
   }
