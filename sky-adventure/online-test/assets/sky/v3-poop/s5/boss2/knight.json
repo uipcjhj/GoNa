@@ -1,0 +1,29 @@
+{
+ "cellW": 320,
+ "cellH": 272,
+ "cols": 6,
+ "foot": 262,
+ "k": 0.5,
+ "frames": [
+  "idle",
+  "press",
+  "windup",
+  "charge",
+  "slamUp",
+  "slamHit",
+  "stagger",
+  "special",
+  "rIdle",
+  "rThrust",
+  "rBash",
+  "rPower",
+  "rFinal",
+  "d1",
+  "d2",
+  "d3",
+  "d4"
+ ],
+ "debris": 11,
+ "debrisCell": 48,
+ "src": "higgsfield gpt_image_2_6 (raw: docs/sky-art/stage5-remaster/raw/boss)"
+}
