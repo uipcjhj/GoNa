@@ -195,7 +195,7 @@ export function curate(rows: WeeklyRow[], o: CurateOptions): Curation {
   const typeOf = (r: (typeof picks)[number]) => r.ai?.reportType ?? (r.detail?.group === "competitor" ? "competitor" : "trend");
   return {
     ranked: rankedIds,
-    dateCheck: dateCheck.slice(0, 40).map((x) => x.id),
+    dateCheck: dateCheck.slice(0, 80).map((x) => x.id),
     version: CURATION_VERSION,
     shortfall: Math.max(0, o.target - picks.length),
     pendingAI,

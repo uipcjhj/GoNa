@@ -65,3 +65,18 @@ describe("검색 계획", () => {
     assert.equal(plan.filter((q) => q.label.includes("투자신호")).length, 0);
   });
 });
+
+describe("투자 프로젝트 분류 (물류·자동화 단어 없이도 후보)", async () => {
+  const { weeklyRules } = await import("@/lib/weekly/classify");
+  const { article, settings } = await import("./helpers");
+  test("공장 신설·증설 투자 기사는 '확인 필요'로 떨어지지 않고, 발전소·데이터센터·일반 기사는 가점 없음", () => {
+    for (const title of ["바이오그린㈜, 밀양에 그린메탄올 공장 건립···650억 원 규모", "(주)알에이치바이오팜, 2000억원 투입 청주 오송에 공장 신설", "IFF expands manufacturing capabilities with $14M investment in Melbourne facility"]) {
+      const w = weeklyRules(article({ title, excerpt: null, language: /[가-힣]/.test(title) ? "Korean" : "English" }), settings, null);
+      assert.ok((w.relevance ?? 0) >= 40, `${title}: 관련도 ${w.relevance}`);
+      assert.notEqual(w.detail?.group, "review", title);
+    }
+    const solar = weeklyRules(article({ title: "한화, 충북에 태양광 발전소 건설 투자 1000억", language: "Korean" }), settings, null);
+    const dc = weeklyRules(article({ title: "알파벳, 170억 달러 데이터센터 투자 발표", language: "Korean" }), settings, null);
+    assert.ok((solar.relevance ?? 0) < 40 && (dc.relevance ?? 0) < 40, `발전소 ${solar.relevance} 데이터센터 ${dc.relevance}`);
+  });
+});

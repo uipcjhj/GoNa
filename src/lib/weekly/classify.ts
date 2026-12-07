@@ -139,6 +139,9 @@ export function isMarketResearchPR(title: string, domain: string, source: string
 }
 
 /** Rule-based weekly analysis (used when no AI key, and for articles analysed before this feature). */
+// 물류·제조 자동화 수요와 무관한 시설(발전·데이터센터·주거·의료·교육)은 투자 프로젝트 가점에서 제외
+const NOT_LOGISTICS_DEMAND = /(태양광|발전소|발전설비|풍력|수소충전|solar|wind farm|power plant|데이터센터|data ?cent(er|re)|아파트|주택|호텔|병원|학교|housing|hospital)/i;
+
 export function weeklyRules(a: Article, settings: Settings, opp: Opportunity | null, bodyText?: string | null): WeeklyAnalysis {
   const body = normalizeNumbers(`${a.excerpt ?? ""}\n${bodyText ?? ""}`);
   const text = normalizeNumbers(`${a.title}\n${body}`);
@@ -174,9 +177,15 @@ export function weeklyRules(a: Article, settings: Settings, opp: Opportunity | n
   const industryHit = industry !== "Unknown";
   if (!noise && (bizTitle.length || bizBody.length >= 2 || (invest.length && industryHit) || cats.size)) cats.add(scope);
 
+  // 신규 공장·물류센터 신설·증설 같은 투자 프로젝트는 기사에 '물류자동화' 단어가 없어도 향후 자동화 수요 후보다 (P1): 사업 키워드가 없다는 이유로 '확인 필요'로 떨어지지 않게 한다.
+  const sig = projectSignal(a.title, body);
+  const projectBoost = !noise && !promo && sig.project && sig.score >= 4 && !NOT_LOGISTICS_DEMAND.test(a.title);
+  if (projectBoost) cats.add(scope);
+
   // --- Industry Relevance Score
   let business = bizTitle.length ? Math.min(30, 18 + 4 * (bizTitle.length - 1) + 2 * bizBody.length) : bizBody.length ? Math.min(22, 8 + 3 * bizBody.length) : industryHit ? 6 : 0;
   if (confirmed.length) business = Math.max(business, 20);
+  if (projectBoost) business = Math.max(business, Math.min(24, 14 + sig.score * 2));
   if (cats.has("policy") && hits(text, ["물류", "로봇", "자동화", "스마트공장", "logistics", "robot", "automation"]).length) business = Math.max(business, 14);
   let impact = 0;
   const impactNotes: string[] = [];
@@ -188,6 +197,7 @@ export function weeklyRules(a: Article, settings: Settings, opp: Opportunity | n
   if (techT.length && /(시장|market|forecast|전망)/i.test(a.title)) { impact += 6; impactNotes.push("시장 동향"); }
   if (invest.length && industryHit) { impact += 5; impactNotes.push("시설 투자 신호"); }
   if (promo && !amount && !contract) { impact = Math.min(impact, 6); impactNotes.push("제품 홍보성 기사"); }
+  if (projectBoost) { impact = Math.max(impact, 8); impactNotes.push("신설·증설 투자 프로젝트 (자동화 수요 후보)"); }
   impact = Math.min(25, impact);
   const strategicCountry = country === "South Korea" || settings.countries.find((c) => c.name === country)?.priority;
   const strategic = Math.min(15, (strategicCountry ? 8 : country !== "Unknown" ? 3 : 1) + (industryHit ? 7 : 0));
