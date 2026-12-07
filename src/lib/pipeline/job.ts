@@ -9,6 +9,9 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { getArticles, getJob, getSettings, listArticles, listJobs, listOpportunities, saveArticles, saveJob, saveOpportunities, saveSettings, getOpportunity } from "@/lib/db/repo";
 import { searchGdelt, RateLimitError } from "@/lib/news/gdelt";
 import { fetchRss } from "@/lib/news/rss";
+import { isVerifiedBasis } from "@/lib/news/dates";
+import { searchDart } from "@/lib/news/dart";
+import { searchEdgar } from "@/lib/news/edgar";
 import { searchGnews } from "@/lib/news/gnews";
 import { searchGoogleNews } from "@/lib/news/googlenews";
 import { QUICK, isDomestic, planQuickQueries, quickScore, selectQuick } from "./quick";
@@ -78,6 +81,7 @@ export async function startJob(trigger: Job["trigger"], mode: Job["mode"] = "col
       resumeNote = ` — ${options.resume === "failed" ? "실패·미완료 소스만" : "이어하기"}: 계획 ${before}건 중 ${queries.length}건 실행 (완료 ${row.done.length}건 건너뜀)`;
     }
   }
+  if (mode === "weekly" && !process.env.DART_API_KEY?.trim()) resumeNote += " — DART 공시: DART_API_KEY 미설정으로 건너뜀 (opendart.fss.or.kr 무료 키를 환경변수에 입력하면 활성화)";
   queries = queries.filter((q, i, a) => a.findIndex((x) => x.label === q.label && x.provider === q.provider) === i); // identical labels run once
   const now = new Date().toISOString();
   const job: Job = {
@@ -129,7 +133,7 @@ export async function startJob(trigger: Job["trigger"], mode: Job["mode"] = "col
     // Articles with a current-version result are reused (free quota); failed / 원문 부족 only when asked.
     const rep = await getStore().get<WeeklyReport>("reports", `${range.startDate}_${range.endDate}`);
     const selected = new Set(Object.entries(rep?.items ?? {}).filter(([, it]) => it.status === "selected").map(([id]) => id));
-    const verifiedDate = (a: Article) => /^(원문 메타데이터|발행 매체 RSS|RSS pubDate)/.test(a.publishedAtBasis ?? "") && Boolean(a.publishedAt);
+    const verifiedDate = (a: Article) => isVerifiedBasis(a.publishedAtBasis) && Boolean(a.publishedAt);
     // explicit request (checked articles / 보고서 선정 전체): only those articles; failed ones are retried, completed ones reused
     // scope "auto": selected articles + the top-ranked recommendation candidates (run automatically after collection / 추천 생성)
     const bulk = options?.scope === "all" && geminiConfigured();
@@ -193,6 +197,8 @@ async function runQuery(q: Job["queries"][number], settings: Settings, rangeStar
     const p = JSON.parse(q.query) as { q: string; lang: "ko" | "en"; startDate?: string; endDate?: string; when?: string; edition?: string };
     return searchGoogleNews(p.q, { lang: p.lang, startDate: p.startDate, endDate: p.endDate, max: 30, fast, when: p.when, edition: p.edition });
   }
+  if (q.provider === "dart") { const p = JSON.parse(q.query) as { start: string; end: string; type: "I" | "B" }; return searchDart(p); }
+  if (q.provider === "edgar") return searchEdgar(JSON.parse(q.query) as { q: string; theme: string; start: string; end: string });
   if (q.provider === "gnews") return searchGnews(q.query, sinceIso);
   return [];
 }
@@ -250,6 +256,15 @@ async function discoverStep(job: Job, settings: Settings, recentTitles: { id: st
   } else if ((fails[q.provider] ?? 0) >= limit) {
     (job.failedSources ??= []).push(`${q.label} — ${q.provider} 연속 ${limit}회 실패로 건너뜀`);
     log(job, "warn", `건너뜀: ${q.label} — ${q.provider} 연속 ${limit}회 실패 (이번 실행에서 중단)`);
+    // 검색 실패가 누락으로 이어지지 않도록: 건너뛴 GDELT 검색은 같은 검색어의 Google News(영문)로 대체 실행
+    if (q.provider === "gdelt" && q.query.startsWith("{") && job.range) {
+      const g = JSON.parse(q.query) as { q: string };
+      const label = `Google News(GDELT 대체) · ${g.q}`.slice(0, 150);
+      if (!job.queries.some((x) => x.label === label)) {
+        job.queries.push({ provider: "googlenews", query: JSON.stringify({ q: g.q, lang: "en", startDate: job.range.startDate, endDate: job.range.endDate }), label });
+        job.stats.queriesTotal = job.queries.length;
+      }
+    }
   } else {
     try {
       raw = await runQuery(q, settings, job.range ? new Date(new Date(job.range.start).getTime() - 86400_000).toISOString() : undefined, quick);

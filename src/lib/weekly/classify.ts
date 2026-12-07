@@ -1,6 +1,7 @@
 // Weekly Market Intelligence: category classification + Industry Relevance Score.
 // Separate from the Opportunity Score: a policy change or a competitor contract can be highly
 // relevant to the weekly report even when it is not a sales opportunity.
+import { isVerifiedBasis } from "@/lib/news/dates";
 import { containsAny } from "@/lib/util/text";
 import { projectSignal } from "@/lib/news/signal";
 import { normalizeNumbers } from "@/lib/report/validate";
@@ -24,7 +25,7 @@ const hits = (text: string, words: string[]) => {
 export function dateStatus(a: Pick<Article, "publishedAt" | "publishedAtBasis">): DateStatus {
   if (!a.publishedAt) return "unknown";
   const b = a.publishedAtBasis || "";
-  if (b.startsWith("원문 메타데이터") || b.startsWith("발행 매체 RSS") || b === "RSS pubDate") return "verified";
+  if (isVerifiedBasis(b)) return "verified";
   return "search";
 }
 

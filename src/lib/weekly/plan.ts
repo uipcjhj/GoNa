@@ -23,12 +23,32 @@ const DETAIL_EN: [string, string][] = [
   ["", "cold chain automated storage OR cold storage facility automation"], ["", "humanoid robot warehouse OR physical AI logistics deployment"], ["", "AutoStore OR Symbotic OR Exotec OR \"Hai Robotics\" OR \"Geek+\" contract OR launch"],
 ];
 
+// 투자 신호 검색(P1): '물류자동화' 단어가 없어도 향후 자동화 수요로 이어질 신규 공장·물류센터·증설·투자 승인·부지 확보·착공·CAPEX 기사를 찾는다.
+// 산업(우선 조사 대상) × 지역(우선 조사 대상) 조합은 검색 제한이 아니라 노출 보장용이며, 일반 쿼리(DETAIL_*·globalQueries)도 그대로 병행한다.
+const INVEST_KO = [
+  "공장 신설 투자 발표", "신공장 착공 OR 기공식", "투자협약 공장 신설 OR 증설", "생산시설 증설 투자 이사회 결의", "해외 공장 신설 현지 법인 투자 착공", "부지 매입 OR 부지 확보 공장 건설 계획", "설비투자 CAPEX 확대 계획 발표",
+  "배터리 OR 이차전지 OR 양극재 공장 증설 투자", "타이어 OR 자동차부품 OR 전장 공장 신설 투자", "화장품 ODM OR OEM 공장 증설", "식품 OR 제약 OR 바이오 공장 신설 투자", "석유화학 OR 소재 공장 증설 투자", "반도체 OR 디스플레이 공장 투자 착공", "이커머스 OR 택배 허브 OR 물류센터 신설 투자",
+];
+const INVEST_INDUSTRY_EN = [
+  "(battery OR gigafactory OR \"cathode\" OR \"energy storage\") plant", "(tire OR tyre OR \"automotive parts\" OR \"EV\") plant", "(cosmetics OR \"personal care\" OR \"beauty\") manufacturing plant",
+  "(pharmaceutical OR biologics OR \"food processing\" OR \"food factory\") plant", "(petrochemical OR chemicals OR \"advanced materials\") plant", "(semiconductor OR \"electronics\") fab OR factory", "(\"e-commerce\" OR fulfilment OR fulfillment OR \"parcel hub\" OR \"logistics park\")",
+];
+const INVEST_ACTION_EN = '(\"breaks ground\" OR \"to build\" OR announces OR invests OR approves OR expands OR \"investment\")';
+const INVEST_REGIONS_EN: [string, string][] = [
+  ["미국", '(\"United States\" OR Texas OR Georgia OR Ohio OR Arizona OR Indiana)'], ["유럽", "(Poland OR Hungary OR Germany OR Czech OR Slovakia OR Romania OR Spain)"],
+  ["동남아", "(Vietnam OR Indonesia OR Thailand OR Malaysia OR Philippines)"], ["중동", "(UAE OR Dubai OR \"Abu Dhabi\" OR \"Saudi Arabia\" OR Qatar)"], ["호주·인도·멕시코", "(Australia OR India OR Mexico)"],
+];
+const INVEST_OFFICIAL_EN = [
+  "\"board approves\" capital expenditure new plant OR facility", "\"investor presentation\" capex new manufacturing facility", "\"groundbreaking ceremony\" new factory OR plant OR \"distribution center\"", "\"investment agreement\" OR MOU government new factory OR plant",
+];
+
 // 공식 소스: 투자청·정부 발표와 경쟁사 공식 뉴스룸. Google News의 site: 검색(공개 RSS)으로 발행처 도메인과 날짜를 그대로 받는다 — 우회·스크래핑 없음.
 const OFFICIAL: { label: string; q: string }[] = [
   { label: "투자청 · 폴란드·헝가리·독일", q: "(site:paih.gov.pl OR site:hipa.hu OR site:gtai.de) (logistics OR warehouse OR factory OR plant OR automation OR investment)" },
   { label: "투자청 · 싱가포르·말레이시아·태국", q: "(site:edb.gov.sg OR site:mida.gov.my OR site:boi.go.th) (logistics OR warehouse OR factory OR plant OR automation OR investment)" },
   { label: "투자청 · 인도네시아·베트남·인도", q: "(site:investindonesia.go.id OR site:mpi.gov.vn OR site:investindia.gov.in) (logistics OR warehouse OR factory OR plant OR investment)" },
   { label: "투자청 · 사우디·호주·영국", q: "(site:misa.gov.sa OR site:austrade.gov.au OR site:great.gov.uk) (logistics OR warehouse OR factory OR plant OR investment)" },
+  { label: "정부·지자체·투자유치기관 · 국내", q: "(site:korea.kr OR site:motie.go.kr OR site:invest.korea.go.kr OR site:kotra.or.kr) (투자협약 OR 투자유치 OR 공장 OR 물류센터 OR 산업단지)" },
   { label: "경쟁사 뉴스룸 · 유럽", q: "(site:knapp.com OR site:swisslog.com OR site:ssi-schaefer.com OR site:dematic.com OR site:tgw-group.com OR site:jungheinrich.com OR site:kardex.com) (press OR news OR order OR contract OR innovation)" },
   { label: "경쟁사 뉴스룸 · 글로벌", q: "(site:autostoresystem.com OR site:daifuku.com OR site:exotec.com OR site:symbotic.com OR site:hairobotics.com OR site:geekplus.com) (press OR news OR order OR contract OR launch)" },
 ];
@@ -80,10 +100,24 @@ export function planWeeklyQueries(s: Settings, range: WeeklyRange): PlannedQuery
       OFFICIAL.forEach((o) => dayWindows.forEach((d) => plan.push({ provider: "googlenews", query: enc({ q: o.q, lang: "en", ...d }), label: `Google News(공식) · ${o.label}` })));
       EDITIONS.forEach((e) => dayWindows.forEach((d) => plan.push({ provider: "googlenews", query: enc({ q: e.q, lang: "en", edition: e.edition, ...d }), label: `Google News(${e.edition}판) · ${e.where}` })));
     }
+    // 투자 신호 쿼리 (P1): 신규 공장·증설·투자 승인·착공·CAPEX — 자동화 단어 없이도 발견
+    if (!range.days?.length) {
+      ko(INVEST_KO, "투자신호 국내");
+      for (const ind of INVEST_INDUSTRY_EN) for (const [where, regions] of INVEST_REGIONS_EN) en([`${ind} ${INVEST_ACTION_EN} ${regions}`], `투자신호 글로벌 · ${where} · ${ind.slice(1, 24)}`);
+      en(INVEST_OFFICIAL_EN, "투자신호 IR·공식 발표");
+    }
     // taxonomy-aligned detail queries (skipped for the small missing-day re-search)
     if (!range.days?.length) {
       ko(DETAIL_KO, "국내 세부");
       DETAIL_EN.forEach(([where, what]) => en([`(${what})${where ? ` (${where.split(" OR ").map((x) => `"${x}"`).join(" OR ")})` : ""}`], where ? `글로벌 · ${where.split(" OR ")[0]}` : "글로벌 세부"));
+    }
+  }
+
+  // 2.5) 공시: DART(키 필요, DART_API_KEY)와 SEC EDGAR 8-K (공개). 접수일이 실제 공시일이라 게재일 검증 근거가 된다.
+  if (!range.days?.length) {
+    if (process.env.DART_API_KEY?.trim()) for (const type of ["I", "B"] as const) plan.push({ provider: "dart", query: enc({ start: range.startDate, end: range.endDate, type }), label: `DART · ${type === "I" ? "거래소공시(신규시설투자 등)" : "주요사항보고(유형자산 취득 등)"}` });
+    for (const [q, theme] of [["\"new manufacturing facility\"", "new manufacturing facility"], ["\"construction of a new\" plant OR facility", "construction of a new plant"], ["\"distribution center\" OR \"fulfillment center\" new", "new distribution/fulfillment center"], ["\"capital expenditures\" \"new plant\"", "capex for a new plant"]] as const) {
+      plan.push({ provider: "edgar", query: enc({ q, theme, start: range.startDate, end: range.endDate }), label: `SEC EDGAR 8-K · ${theme}` });
     }
   }
 

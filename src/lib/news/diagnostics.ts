@@ -1,5 +1,6 @@
 // 수집 진단: 소스별 검색 요청 수·성공률·429·타임아웃·검색 결과 수와, 그 결과가 실제로 쓸 수 있는 기사(기간 내·발행일 검증·중복 아님·분석 대상)가 됐는지.
 // 작업 로그(검색 완료/실패/건너뜀)와 저장된 기사에서 계산하므로 별도 호출이 없다.
+import { isVerifiedBasis } from "./dates";
 import type { Article, Job } from "@/lib/types";
 
 export type FailClass = "rate_limit" | "timeout" | "network" | "bad_query" | "http" | "skipped" | "other";
@@ -34,7 +35,7 @@ export function providerOf(job: Job, label: string): string {
   return "gdelt";
 }
 
-const verifiedDate = (a: Article) => Boolean(a.publishedAt) && /^(원문 메타데이터|발행 매체 RSS|RSS pubDate)/.test(a.publishedAtBasis ?? "");
+const verifiedDate = (a: Article) => Boolean(a.publishedAt) && isVerifiedBasis(a.publishedAtBasis);
 const providerKey = (a: Article) => (a.provider === "rss" ? `rss:${a.sourceName}` : a.provider);
 
 export function buildDiagnostics(jobs: Job[], articles: Article[], period?: { start: string; end: string }): Diagnostics {
