@@ -2,7 +2,7 @@
 // same articles, order, 구분, title, media, date, 4-line summary and URL — user edits included.
 import "server-only";
 import { buildExport, type ExportRow } from "@/lib/weekly/export";
-import type { WeeklyView, WeeklyRow } from "@/lib/weekly/view";
+import { qaFor, type WeeklyView, type WeeklyRow } from "@/lib/weekly/view";
 import type { Period } from "@/lib/weekly/period";
 import type { ReportImage, WeeklyReport } from "@/lib/types";
 import { getStore } from "@/lib/db/store";
@@ -96,11 +96,13 @@ function toArticle(e: ExportRow, row: WeeklyRow | undefined): ReportArticle {
 }
 
 export async function buildReportDoc(period: Period, view: WeeklyView, report: WeeklyReport): Promise<ReportDoc> {
-  const data = buildExport(view.rows, view.curation);
-  const byId = new Map(view.rows.map((r) => [r.id, r]));
+  // 품질검사를 통과한 기사만 메인으로: 자동 선정 기사에 오류가 있으면 그 기사만 제외·교체하고 나머지는 정상 출력 (직접 선정·승인 기사는 유지하고 문제만 표시)
+  const qa = await qaFor(period, view);
+  const data = buildExport(view.rows, view.curation, qa.mainIds);
+  const byId = new Map([...view.rows, ...view.extraRows].map((r) => [r.id, r]));
   const { vol, auto } = await resolveVol(report);
   const items = data.report.map((e) => toArticle(e, byId.get(e.id)));
-  const warnings = [...data.warnings];
+  const warnings = [...qa.warnings, ...data.warnings];
   const google = items.filter((a) => !a.linkVerified);
   if (google.length) warnings.push(`Google News 경유 링크만 있는 기사 ${google.length}건 — 발행 매체 직접 URL을 확인하세요 (기사 상세 → 직접 URL 확인).`);
   const noImg = items.filter((a) => a.image?.status !== "approved");

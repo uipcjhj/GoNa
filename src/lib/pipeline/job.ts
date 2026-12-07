@@ -577,15 +577,20 @@ async function autoCandidates(range: NonNullable<Job["range"]>, settings: Settin
   if (rep?.curation) { rep.curation = null; await getStore().upsert("reports", [rep]); }
   let v = await loadWeekly(p);
   // step 1 (no Gemini): confirm publisher URL + publication date of high-priority candidates whose date is only a search date
-  const check = (v.curation.dateCheck ?? []).slice(0, 25);
+  // 게재일이 검색일뿐인 상위 후보 전체(최대 80건, 점수 순)를 4건씩 병렬로 확인 — 같은 사이트는 source.ts 가 순차·간격 유지, 시간 상한 4분
+  const check = (v.curation.dateCheck ?? []).slice(0, 80);
   if (check.length) {
     const arts = await getArticles(check);
     let blocked = 0;
-    for (const a of arts) {
-      if (blocked >= 2) break; // Google answers with a captcha: stop instead of hammering it
-      const r = await readArticleSource(a, { searchAlternatives: false }).catch(() => null);
-      if (r && (r.trace.bodyStatus === "google_blocked")) blocked++;
-    }
+    const until = Date.now() + 240_000;
+    let next = 0;
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      while (next < arts.length && blocked < 2 && Date.now() < until) { // Google answers with a captcha: stop instead of hammering it
+        const a = arts[next++];
+        const r = await readArticleSource(a, { searchAlternatives: false }).catch(() => null);
+        if (r && r.trace.bodyStatus === "google_blocked") blocked++;
+      }
+    }));
     await saveArticles(arts);
     const rep2 = await getStore().get<WeeklyReport>("reports", `${range.startDate}_${range.endDate}`);
     if (rep2?.curation) { rep2.curation = null; await getStore().upsert("reports", [rep2]); }

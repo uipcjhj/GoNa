@@ -1,6 +1,7 @@
 // Weekly report curation (separate from Industry Relevance Score / Opportunity Score, which are inputs only).
 // Picks ~12 articles balancing priority tier, region, article type and duplicates, and records why;
 // keeps 5–10 reference candidates with a rejection reason, and a "확인 필요" list (unverified date, out of period, unclear category).
+import { projectSignal } from "@/lib/news/signal";
 import type { Curation, CurationEntry } from "@/lib/types";
 import type { WeeklyRow } from "./view";
 import { sameCompetitorStory, storyMatcher } from "./story";
@@ -21,6 +22,9 @@ function amountText(r: WeeklyRow) {
   return `${r.title} ${r.titleKo ?? ""} ${r.summary4.join(" ")}`;
 }
 
+const POLICY_REL = /(물류|자동화|로봇|스마트|제조|공장|생산|투자|AI|인공지능|반도체|배터리|항만|공항|공급망|logistics|automation|robot|factory|plant|manufactur)/i;
+export const MIN_PICK_SCORE = 60;
+const HARD_LOW = /(에너지|ESG|광고|전시회|행사|수상|실적 발표)/;
 const PRIORITY_REGION = /폴란드|헝가리|체코|슬로바키아|루마니아|독일|네덜란드|스페인|이탈리아|영국|프랑스|베트남|인도네시아|태국|말레이시아|싱가포르|필리핀|아랍에미리트|UAE|호주/;
 
 /** Priority tier (spec 1–6) + adjustments; returns score and human-readable reasons. */
@@ -30,17 +34,20 @@ export function curationPriority(r: WeeklyRow): { score: number; reasons: string
   const reasons: string[] = [];
   let base = 35;
   if (d && j) {
-    if (d.group !== "competitor" && j.winPotential === "high") { base = 100; reasons.push("신규 투자 프로젝트 · 자동화 발주 여지"); }
+    const sig = projectSignal(r.titleKo ?? r.title, r.summary4.join(" ") || r.excerpt);
+    // 규칙 기반 high 는 이제 제목의 '신설·증설 프로젝트' 근거가 있을 때만 나온다. AI 검증 결과(r.ai)는 AI 판정을 따른다
+    if (d.group !== "competitor" && j.winPotential === "high") { base = r.ai || sig.project ? 100 : 66; reasons.push(sig.project ? `신규 투자 프로젝트 · 제목 근거(${sig.flags.slice(0, 2).join("·")})` : "신규 투자 프로젝트 · 자동화 발주 여지"); }
     else if (d.group === "global" && INVEST_SUBS.includes(d.sub) && j.isNewProject) { base = AMOUNT_BIG.test(amountText(r)) ? 88 : 80; reasons.push(AMOUNT_BIG.test(amountText(r)) ? "대형 글로벌 시설 신설·증설" : "글로벌 시설 투자"); }
     else if (d.group === "domestic" && (INVEST_SUBS.includes(d.sub) || ["스마트팩토리", "제조자동화"].includes(d.sub)) && j.isNewProject) { base = AMOUNT_BIG.test(amountText(r)) ? 84 : 76; reasons.push("국내 물류·제조 자동화 투자"); }
     else if (d.group === "competitor") { base = j.competitorValue === "high" ? 74 : j.competitorValue === "medium" ? 60 : 46; reasons.push(`경쟁사 ${d.sub}`); }
     else if (TECH_SUBS.includes(d.sub)) { base = 62; reasons.push("핵심 기술 변화"); }
-    else if (d.sub === "정책·지원") { base = 56; reasons.push("정책·지원 동향"); }
+    else if (d.sub === "정책·지원") { base = POLICY_REL.test(r.titleKo ?? r.title) ? 56 : 38; reasons.push(base === 56 ? "정책·지원 동향" : "정책 (물류·제조 자동화 연관 낮음)"); }
     else if (j.winPotential === "medium") { base = 58; reasons.push("투자 신호 (단계·규모 확인 필요)"); }
-    else { base = (r.relevance ?? 0) < 40 ? 30 : 40; reasons.push("산업 동향"); }
+    else { base = (r.relevance ?? 0) < 40 ? 24 : 30; reasons.push("산업 동향"); } // 일반 산업 동향만으로는 메인 최소 점수(60)에 닿지 않음
     if (j.completed && d.group !== "competitor") { base -= 30; reasons.push("이미 준공·가동 (감점)"); }
     if (j.supplierStatus === "decided" && d.group !== "competitor") { base -= 15; reasons.push("공급사 확정 (영업기회 감점)"); }
     if (j.lowValueType && !(d.group === "competitor" && j.lowValueType === "제품 출시 중심")) { base -= 25; reasons.push(`${j.lowValueType} (감점)`); }
+    if (j.lowValueType && HARD_LOW.test(j.lowValueType)) base = Math.min(base, 30); // 에너지 설비·ESG 평가·광고·행사는 메인 후보가 될 수 없음
     if (j.basis === "title_only") base -= 4;
   }
   // 미국 편중 방지: 유럽(폴란드·헝가리 등), 동남아, UAE, 호주의 실제 투자 기사는 가산 (감점 항목이 붙은 기사는 제외)
@@ -78,7 +85,7 @@ export function curate(rows: WeeklyRow[], o: CurateOptions): Curation {
   let excludedPrevious = 0;
   let pendingAI = 0;
 
-  const pool = rows.filter((r) => !r.isDemo && r.analysis !== "pending" && r.detail && r.reportStatus !== "excluded");
+  const pool = rows.filter((r) => !r.isDemo && r.detail && r.reportStatus !== "excluded"); // 분석 대기 기사도 규칙 분류가 있으면 후보 (검증 전 표시)
   const eligible: (WeeklyRow & { _p: ReturnType<typeof curationPriority> })[] = [];
   for (const r of pool) {
     const p = curationPriority(r);
@@ -129,7 +136,7 @@ export function curate(rows: WeeklyRow[], o: CurateOptions): Curation {
       if (picks.length >= o.target) break;
       if (picks.includes(r)) continue;
       if (isDup(r)) { skipped.set(r.id, "duplicate"); if (!covered.includes(r)) covered.push(r); continue; }
-      if (r._p.score < 45) continue; // never pad the report with weak items
+      if (r._p.score < MIN_PICK_SCORE) continue; // 중요도가 낮은 기사로 12건을 억지로 채우지 않는다 (부족하면 부족 사유로 보고)
       if (!fits(r, strict)) { skipped.set(r.id, "balance"); continue; }
       picks.push(r);
       skipped.delete(r.id);

@@ -3,6 +3,7 @@
 // for older records. Only facts found in the title/excerpt are used; inference is labelled as such.
 import type { Article, DetailCategory, Opportunity, WeeklyAnalysis, WeeklyJudgment } from "@/lib/types";
 import { normalizeNumbers } from "@/lib/report/validate";
+import { projectSignal } from "@/lib/news/signal";
 
 export const TAXONOMY = {
   global: { label: "글로벌시장", subs: ["투자·확장", "제조물류 투자", "스마트창고 투자", "콜드체인 투자", "자동화 운영확대", "Industry"] },
@@ -39,6 +40,9 @@ export function allLabels(): string[] {
 const has = (text: string, re: RegExp) => re.test(text);
 
 // ---- signal dictionaries
+const PROGRAM = /(지원사업|지원 사업|지원금|보조금|최대 ?\d[\d,.]*\s?(억|만)?\s?원\s?['‘’]?지원|(구축|도입) ?지원|공모 ?(사업|모집)|참여기업 ?모집|만족|설문)/;
+const RATING = /(CDP|ESG|\bA List\b|climate change|sustainability (index|rating)|ranking|랭킹|평가 등급)/i;
+const ENERGY = /(태양광|발전설비|발전소|풍력|solar|photovoltaic|wind farm|power plant)/i;
 const RE = {
   invest: /(신설|증설|착공|건립|투자|투입|확장|구축|도입|짓|조성|건설|invest|build|construct|expan|new (plant|factory|facility|warehouse|distribution|fulfil)|break(s)? ground|groundbreaking|to open|plans?\b|capacity)/i,
   completed: /(준공|개소|오픈했|문을 열|가동(을)? 시작|가동에 들어|본격 가동|\bopens\b|\bopened\b|inaugurat|begins operations|started operations|now operational|officially (launch|open))/i,
@@ -126,10 +130,12 @@ export function detailByRules(a: Article, w: WeeklyAnalysis): DetailCategory {
 export function judgmentByRules(a: Article, w: WeeklyAnalysis, d: DetailCategory, opp: Opportunity | null): WeeklyJudgment {
   const text = bodyOf(a);
   const confirmed = (w.competitorChecks ?? []).filter((c) => c.confirmed);
-  const completed = has(a.title, RE.completed) && !/(예정|계획|추진|목표|will|plans?|set to)/i.test(a.title);
+  const sig = projectSignal(a.title, a.excerpt); // 제목의 '행동(신설·증설·착공…)+시설' 조합 근거
+  const policyProgram = d.sub === "정책·지원" || PROGRAM.test(a.title); // 지원사업·보조금·공모는 발주 대상 프로젝트가 아님 // 정부·지자체 지원사업은 발주 대상 프로젝트가 아님 (정책 동향으로만 평가)
+  const completed = (has(a.title, RE.completed) && !/(예정|계획|추진|목표|will|plans?|set to)/i.test(a.title)) || sig.flags.includes("이미 준공·가동");
   const automationMentioned = has(text, RE.automationWords);
   const facility = (has(text, RE.warehouse) || has(text, RE.plant) || has(text, RE.port)) && !has(a.title, RE.nonFacility) && !has(text, RE.advert);
-  const isNewProject = has(text, RE.invest) && facility && !completed ? true : completed ? false : null;
+  const isNewProject = policyProgram ? false : has(text, RE.invest) && facility && !completed ? true : completed ? false : null;
 
   // supplier: only "decided" when the article names an automation vendor contract; construction firm ≠ automation supplier
   let supplierStatus: WeeklyJudgment["supplierStatus"] = "unknown";
@@ -148,6 +154,8 @@ export function judgmentByRules(a: Article, w: WeeklyAnalysis, d: DetailCategory
 
   const investTitle = has(a.title, /(신설|증설|건설|착공|투자|건립|build|construct|invest|expan)/i);
   const lowValueType = has(text, RE.advert) ? "광고·홍보"
+    : has(a.title, ENERGY) && !has(a.title, RE.automationWords) ? "에너지·발전 설비 (물류자동화 무관)"
+    : has(a.title, RATING) && !investTitle ? "ESG·평가·수상"
     : has(a.title, RE.funding) && !has(a.title, /(공장|plant|factory|facility|warehouse|센터)/i) ? "투자유치(펀딩) — 시설 투자 아님"
     : has(text, RE.realEstate) && !has(a.title, /(신설|건설|착공|build|construct)/i) ? "물류부동산 매입·매각·임대"
     : has(text, RE.exhibition) ? "전시회·행사"
@@ -160,13 +168,14 @@ export function judgmentByRules(a: Article, w: WeeklyAnalysis, d: DetailCategory
     : has(a.title, RE.outlook) && !isNewProject ? "시장 전망·통계"
     : null;
 
-  const orderRoom: WeeklyJudgment["orderRoom"] = completed || supplierStatus === "decided" ? "no" : isNewProject && !lowValueType ? "yes" : "unknown";
+  const orderRoom: WeeklyJudgment["orderRoom"] = completed || supplierStatus === "decided" || policyProgram ? "no" : isNewProject && !lowValueType ? "yes" : "unknown";
   const biz = w.relevanceBreakdown?.business.score ?? 0;
   const directRelevance: WeeklyJudgment["directRelevance"] = biz >= 20 || (automationMentioned && facility) ? "high" : biz >= 10 || facility ? "medium" : "low";
   const competitorValue: WeeklyJudgment["competitorValue"] = !confirmed.length ? "none"
     : ["수주·계약", "M&A·사업확장", "국내시장 진출"].includes(d.sub) ? "high" : ["실증·도입", "사업전략", "R&D·피지컬 AI"].includes(d.sub) ? "medium" : "low";
   const oppScore = opp?.score ?? a.analysis?.score ?? 0;
-  const winPotential: WeeklyJudgment["winPotential"] = orderRoom === "yes" && directRelevance !== "low" && (oppScore >= 55 || automationMentioned) ? "high"
+  // high = 제목에서 '신설·증설 프로젝트'가 확인되고(sig.project) 발주 여지가 있는 경우만. 일반 정책·시설 일반 기사는 high 가 될 수 없다
+  const winPotential: WeeklyJudgment["winPotential"] = orderRoom === "yes" && directRelevance !== "low" && sig.project && (oppScore >= 55 || automationMentioned || sig.score >= 5) ? "high"
     : orderRoom === "yes" || (isNewProject && !completed) ? "medium" : "low";
 
   return { winPotential, isNewProject, completed, supplierStatus, supplierNote, orderRoom, directRelevance, competitorValue, lowValueType, basis: a.analysis && a.excerpt && a.excerpt.length > 120 ? "body" : "title_only", automationMentioned };

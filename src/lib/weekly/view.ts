@@ -8,6 +8,7 @@ import { dateStatus, weeklyRules } from "./classify";
 import { withV2 } from "./taxonomy";
 import { daysOf, type Period } from "./period";
 import { getReport, previousReports, saveReport } from "./report";
+import { runQa, type QaResult } from "./qa";
 import { CURATION_VERSION, curate } from "./curate";
 import type { AccessType, Article, Curation, DateStatus, DetailCategory, Priority, RelevanceBreakdown, ReportAIStatus, ReportAnalysis, ReportItem, ReportStatus, SourceLevel, SourceTrace, SourceType, VerificationStatus, WeeklyAnalysis, WeeklyCategory, WeeklyJudgment, WeeklyReport } from "@/lib/types";
 import { REPORT_ANALYSIS_VERSION } from "@/lib/report/factcheck";
@@ -92,7 +93,8 @@ export async function loadWeekly(p: Period): Promise<WeeklyView> {
     // AI results are stored; rule-based classification is cheap and deterministic, so it is recomputed on read
     // (older records and rule improvements apply immediately, no network / API cost)
     // AI results are stored (v2 fields filled by rules if the AI run predates them); rule-based results are recomputed on read
-    const w = a.status !== "analyzed" ? null : memoRules(a, settingsKey, () => a.weekly?.mode === "ai" ? withV2(a, a.weekly, opp) : { ...weeklyRules(a, settings, opp), ...(a.weekly?.summaryLines.length ? { summaryLines: a.weekly.summaryLines } : {}) }, opp);
+    // 분석 대기(queued) 기사도 저장된 제목·발췌만으로 무료 규칙 분류를 해 추천 후보 풀에 포함한다 (분석 건수 상한 때문에 후보에서 빠지지 않도록)
+    const w = a.status !== "analyzed" && a.status !== "queued" ? null : memoRules(a, settingsKey, () => a.weekly?.mode === "ai" ? withV2(a, a.weekly, opp) : { ...weeklyRules(a, settings, opp), ...(a.weekly?.summaryLines.length ? { summaryLines: a.weekly.summaryLines } : {}) }, opp);
     const item = report.items[a.id];
     const auto = w?.primaryCategory ?? null;
     const ai = a.report && a.report.version === REPORT_ANALYSIS_VERSION ? a.report : null;
@@ -217,6 +219,14 @@ export async function computeCuration(p: Period, rows: WeeklyRow[], rejectCount:
   const prevIds = [...new Set(prev.flatMap((r) => Object.entries(r.items).filter(([, it]) => it.status === "selected").map(([id]) => id)))];
   const prevArts = await getArticles(prevIds);
   return curate(rows, { target, rejectCount, includeUnverified, previous: prevArts.map((a) => ({ id: a.id, title: a.weekly?.titleKo ?? a.title })) });
+}
+
+/** 이번 주 메인 기사 품질검사 (지난 2주 보고서 선정 기사와의 중복 포함). */
+export async function qaFor(p: Period, view: WeeklyView): Promise<QaResult> {
+  const prev = await previousReports(p, 2);
+  const prevIds = [...new Set(prev.flatMap((r) => Object.entries(r.items).filter(([, it]) => it.status === "selected").map(([id]) => id)))];
+  const prevArts = await getArticles(prevIds);
+  return runQa([...view.rows, ...view.extraRows], view.curation, prevArts.map((a) => ({ id: a.id, title: a.weekly?.titleKo ?? a.title })), view.target);
 }
 
 /** Distinctive figures in a headline ("420억원", "$3.8 billion", "670명") used to spot the same story across outlets. */

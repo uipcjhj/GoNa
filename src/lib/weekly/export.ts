@@ -34,14 +34,15 @@ function base(r: WeeklyRow, order: number): ExportRow {
   };
 }
 
-export function buildExport(rows: WeeklyRow[], curation: Curation | null): ExportData {
+export function buildExport(rows: WeeklyRow[], curation: Curation | null, onlyIds?: string[]): ExportData {
   const byId = new Map(rows.map((r) => [r.id, r]));
-  const selected = rows.filter((r) => r.reportStatus === "selected").sort((a, b) => (a.order ?? 9999) - (b.order ?? 9999) || (b.relevance ?? 0) - (a.relevance ?? 0));
+  // onlyIds: 품질검사를 통과한 메인 기사(순서 포함). 없으면 선정 상태 그대로
+  const selected = onlyIds ? onlyIds.map((id) => byId.get(id)).filter((r): r is WeeklyRow => Boolean(r)) : rows.filter((r) => r.reportStatus === "selected").sort((a, b) => (a.order ?? 9999) - (b.order ?? 9999) || (b.relevance ?? 0) - (a.relevance ?? 0));
   const report = selected.map((r, i) => base(r, i + 1));
 
   const rejects = (curation?.rejects ?? [])
     .map((x) => ({ x, r: byId.get(x.articleId) }))
-    .filter((v): v is { x: Curation["rejects"][number]; r: WeeklyRow } => Boolean(v.r) && v.r!.reportStatus !== "selected")
+    .filter((v): v is { x: Curation["rejects"][number]; r: WeeklyRow } => Boolean(v.r) && v.r!.reportStatus !== "selected" && !selected.some((s) => s.id === v.r!.id))
     .slice(0, 10)
     .map(({ x, r }, i) => ({ ...base(r, i + 1), reason: x.monitoring ? `${x.reason} (모니터링 가치 있음)` : x.reason }));
 

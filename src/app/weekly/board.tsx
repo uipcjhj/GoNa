@@ -85,9 +85,9 @@ export function WeeklyBoard({ period, view, tab: tabIn, readOnly = false }: { pe
       router.refresh();
       const base = `AI 추천을 다시 생성했습니다 — 추천 ${d.curation.picks.length}건, 후보 탈락 ${d.curation.rejects.length}건, 확인 필요 ${d.curation.needsCheck.length}건.`;
       // one button: rank, then let Gemini read the top candidates (summary / category / facts) — completed ones are never re-called
-      if (view.ai) {
+      {
         const a = await postJson("/api/weekly/analyze", { ...pq, scope: "auto" }).catch(() => null);
-        if (a && !a.busy) return `${base} 상위 후보의 Gemini 원문 검증을 시작했습니다 — 끝나면 요약·분류가 자동으로 채워집니다.`;
+        if (a && !a.busy) return view.ai ? `${base} 상위 후보의 원문 게재일 확인과 Gemini 검증을 시작했습니다 — 끝나면 요약·분류가 자동으로 채워집니다.` : `${base} 상위 후보의 원문 게재일 확인을 시작했습니다 (Gemini 미연결 — 요약은 만들지 않음).`;
       }
       return base;
     });

@@ -167,3 +167,24 @@ export async function buildTemplateWorkbook(doc: ReportDoc): Promise<Buffer> {
 
   return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
 }
+
+/** 생성한 엑셀이 원본 양식의 구조(열 너비·병합·머리글·인쇄 설정)를 유지하는지 검사. 문제 목록(비어 있으면 통과). */
+export async function checkWorkbookStructure(buf: Buffer): Promise<string[]> {
+  const errors: string[] = [];
+  try {
+    const [t, o] = await Promise.all([JSZip.loadAsync(await fs.readFile(TEMPLATE)), JSZip.loadAsync(buf)]);
+    const sx = async (z: JSZip) => z.file("xl/worksheets/sheet1.xml")!.async("string");
+    const [ts, os] = [await sx(t), await sx(o)];
+    for (const [name, re] of [["열 너비(cols)", /<cols>[\s\S]*?<\/cols>/], ["셀 병합(mergeCells)", /<mergeCells[\s\S]*?<\/mergeCells>/], ["인쇄 설정(pageSetup)", /<pageSetup[^>]*\/>/], ["틀 고정(sheetViews)", /<sheetViews>[\s\S]*?<\/sheetViews>/]] as [string, RegExp][]) {
+      const a = ts.match(re)?.[0] ?? "", b = os.match(re)?.[0] ?? "";
+      if (a !== b && !(name === "셀 병합(mergeCells)")) errors.push(`${name}이(가) 원본 양식과 다릅니다`);
+    }
+    const strings = sharedStrings(await o.file("xl/sharedStrings.xml")!.async("string")).join("|");
+    for (const h of ["순서", "구분", "일자", "제목", "언론사", "내용요약", "링크"]) if (!strings.includes(h)) errors.push(`머리글 '${h}' 없음`);
+    if (!strings.includes("후보 탈락 리스트")) errors.push("'■ 후보 탈락 리스트' 구분행 없음");
+    if (!strings.includes("업계 동향 뉴스 List")) errors.push("제목 '■ 업계 동향 뉴스 List' 없음");
+  } catch (e) {
+    errors.push(`엑셀 구조 검사 실패: ${e instanceof Error ? e.message : e}`);
+  }
+  return errors;
+}

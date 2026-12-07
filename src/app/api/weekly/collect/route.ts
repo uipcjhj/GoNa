@@ -3,7 +3,6 @@ import { driveJob, startJob } from "@/lib/pipeline/job";
 import { periodFromRequest } from "@/lib/weekly/api";
 import { resolvePeriod } from "@/lib/weekly/period";
 import { requireAdmin } from "@/lib/session";
-import { geminiConfigured } from "@/lib/ai/gemini";
 import { getJob } from "@/lib/db/repo";
 
 export const dynamic = "force-dynamic";
@@ -21,8 +20,8 @@ export async function POST(req: Request) {
   const range = { start: period.start, end: period.end, startDate: period.startDate, endDate: period.endDate };
   if (created || resumed) after(async () => {
     await driveJob(job.id, origin);
-    // collection finished → Gemini 원문 검증 of the selected + top-ranked candidates (one analysis at a time, free-tier paced)
-    if (geminiConfigured() && !days?.length) {
+    // 수집 완료 → 상위 후보의 원문 게재일 확인(Gemini 불필요)과, 키가 있으면 Gemini 원문 검증 (무료 한도에 맞춰 순차)
+    if (!days?.length) {
       const done = await getJob(job.id);
       if (done && done.status !== "running" && done.status !== "cancelled" && done.status !== "failed") {
         const next = await startJob("manual", "weekly-analyze", range, { scope: "auto" });

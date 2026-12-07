@@ -6,6 +6,7 @@ import { AlertTriangle, ArrowDown, ArrowUp, Check, FileSpreadsheet, Files, Image
 import type { ReportArticle, ReportDoc } from "@/lib/report/data";
 import type { FitIssue } from "@/lib/report/fit";
 import { cn } from "@/lib/utils";
+import { QaPanel } from "./qa-panel";
 import { postJson } from "./parts";
 
 type DocResp = { doc: ReportDoc; fit: Record<string, FitIssue[]>; render: boolean };
@@ -62,6 +63,7 @@ export function ExportTab({ pq, selected, rev, onDownload, busy }: { pq: Record<
 
   return (
     <div className="space-y-6">
+      <QaPanel pq={pq} rev={`${rev}:${selected}`} onChanged={load} />
       {/* controls */}
       <section className="space-y-4 rounded-2xl border border-line bg-surface/90 p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
