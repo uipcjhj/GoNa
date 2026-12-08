@@ -296,8 +296,14 @@ export interface Curation {
   target: number;
   includeUnverified: boolean;
   picks: CurationEntry[];
-  rejects: { articleId: string; reason: string; detail: string; monitoring: boolean }[];
+  /** 유효 업계동향 후보 전체 (= 엑셀 '후보 탈락 리스트'): 메인에 오르지 않은 검증 완료 적격 기사, 중요도순, 개수 상한 없음 */
+  rejects: { articleId: string; reason: string; detail: string; monitoring: boolean; score?: number; kind?: "invest" | "competitor" | "tech" | "market" | "policy" }[];
   needsCheck: { articleId: string; reason: string }[];
+  /** 검증 대기: 원문·게재일 미확인이지만 관련성이 있는 기사 (숨기지 않음, 중요도순) */
+  pending?: { articleId: string; reason: string; score: number }[];
+  /** 실제 제외: 기간 외·동일 내용 중복·업계 관련성 낮음·AI 제외·지난주 중복 — 사유 기록 */
+  excluded?: { articleId: string; kind: "period" | "duplicate" | "irrelevant" | "ai_exclude" | "previous_week" | "no_access"; reason: string; score?: number }[];
+  counts?: { candidates: number; pending: number; excluded: number };
   excludedPrevious: number; // stories already reported in previous weeks
   balance: { global: number; domestic: number; competitor: number };
   dateCheck?: string[]; // 발행일 미확인이지만 우선순위가 높은 후보 — 원문 URL·발행일 확인 대상 (Gemini 전 단계)

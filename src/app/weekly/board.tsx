@@ -79,11 +79,11 @@ export function WeeklyBoard({ period, view, tab: tabIn, readOnly = false }: { pe
       const d = await postJson(url, { ...pq, ...body });
       return d.busy ? "이미 실행 중인 작업이 있습니다. 상단 진행 상태에서 확인하세요." : `${label} 작업을 시작했습니다. 완료되면 화면이 자동으로 갱신됩니다.`;
     });
-  const regenerate = (includeUnverified = view.curation.includeUnverified) =>
+  const regenerate = (includeUnverified = view.curation.includeUnverified, target = view.curation.target) =>
     act("curate", async () => {
-      const d = await postJson("/api/weekly/curate", { ...pq, action: "generate", includeUnverified });
+      const d = await postJson("/api/weekly/curate", { ...pq, action: "generate", includeUnverified, target });
       router.refresh();
-      const base = `AI 추천을 다시 생성했습니다 — 추천 ${d.curation.picks.length}건, 후보 탈락 ${d.curation.rejects.length}건, 확인 필요 ${d.curation.needsCheck.length}건.`;
+      const base = `AI 추천을 다시 생성했습니다 — 추천 ${d.curation.picks.length}건, 유효 후보 ${d.curation.rejects.length}건, 검증 대기 ${d.curation.pending?.length ?? d.curation.needsCheck.length}건, 제외 ${d.curation.excluded?.length ?? 0}건.`;
       // one button: rank, then let Gemini read the top candidates (summary / category / facts) — completed ones are never re-called
       {
         const a = await postJson("/api/weekly/analyze", { ...pq, scope: "auto" }).catch(() => null);
@@ -115,7 +115,7 @@ export function WeeklyBoard({ period, view, tab: tabIn, readOnly = false }: { pe
     { label: "수집 기사", value: view.counts.collected, sub: `기간 내 ${view.breakdown.period} − 중복 ${view.breakdown.duplicate} · 요약 완료 ${view.summary.done + view.summary.partial + view.summary.review}/${view.summary.targets}`, tab: "all", filter: "all" },
     { label: "AI 추천", value: view.curation.picks.length, sub: (view.curation.shortfall ?? 0) > 0 ? `기준 ${view.target}건 · ${view.curation.shortfall}건 부족` : `기준 ${view.target}건`, accent: true, tab: "rec" },
     { label: "보고서 선정", value: selected, sub: selected === view.target ? "기준 충족" : `기준 ${view.target}건`, tab: readOnly ? "all" : "edit", filter: readOnly ? "selected" : undefined },
-    { label: "후보 탈락", value: view.curation.rejects.length, sub: "참고 기사", tab: "rejects" },
+    { label: "유효 후보", value: view.curation.rejects.length, sub: `메인 외 참고 · 검증 대기 ${view.curation.pending?.length ?? 0} · 제외 ${view.curation.excluded?.length ?? 0}`, tab: "rejects" },
     { label: "확인 필요", value: view.curation.needsCheck.length, sub: "발행일·AI 검증·구분", warn: view.curation.needsCheck.length > 0, tab: "all", filter: "review" },
   ];
   const kpiActive = (k: (typeof kpis)[number]) => tab === k.tab && (k.tab !== "all" || (k.filter ?? "all") === allFilter.key);
@@ -125,7 +125,7 @@ export function WeeklyBoard({ period, view, tab: tabIn, readOnly = false }: { pe
   const tabs: { key: Tab; label: string; n?: number }[] = [
     { key: "rec", label: "AI 추천 기사", n: view.curation.picks.length },
     { key: "all", label: "전체 수집 기사", n: rows.length + view.extraRows.length },
-    { key: "rejects", label: "후보 탈락", n: view.curation.rejects.length },
+    { key: "rejects", label: "유효 후보·대기·제외", n: view.curation.rejects.length },
     { key: "edit", label: "보고서 편집", n: selected },
     { key: "export", label: "내보내기·PPT 미리보기" },
   ].filter((t) => !readOnly || (t.key !== "edit" && t.key !== "export")) as { key: Tab; label: string; n?: number }[];
@@ -239,9 +239,9 @@ export function WeeklyBoard({ period, view, tab: tabIn, readOnly = false }: { pe
       </nav>
 
       {/* visited tabs stay mounted (hidden) so switching back is instant and keeps filters / pages / loaded data */}
-      {visited.has("rec") && <div hidden={tab !== "rec"}><RecommendTab rows={byId} curation={view.curation} target={view.target} busy={!!busy} onSet={setStatus} onSelectAll={selectAll} onRegenerate={(inc) => regenerate(inc)} onRefresh={refresh} /></div>}
+      {visited.has("rec") && <div hidden={tab !== "rec"}><RecommendTab rows={byId} curation={view.curation} target={view.target} busy={!!busy} onSet={setStatus} onSelectAll={selectAll} onRegenerate={(inc, t) => regenerate(inc, t)} onRefresh={refresh} /></div>}
       {visited.has("all") && <div hidden={tab !== "all"}><AllTab key={allFilter.n} initialFilter={allFilter.key} rows={rows} extraRows={extraRows} dupRows={dupRows} curation={view.curation} onSet={setStatus} onRefresh={refresh} onAnalyze={(ids) => analyze({ ids }, `선택 기사 ${ids.length}건 원문 검증`)} /></div>}
-      {visited.has("rejects") && <div hidden={tab !== "rejects"}><RejectsTab rows={byId} curation={view.curation} onSet={setStatus} onRefresh={refresh} /></div>}
+      {visited.has("rejects") && <div hidden={tab !== "rejects"}><RejectsTab rows={byId} curation={view.curation} onSet={setStatus} onRefresh={refresh} busy={!!busy} onAnalyzeMore={() => analyze({ scope: "auto", limit: 200 }, "후보 원문 검증·4줄 요약")} /></div>}
       {visited.has("edit") && !readOnly && <div hidden={tab !== "edit"}><EditorTab rows={rows} target={view.target} pq={pq} onSet={setStatus} onRefresh={refresh} onAnalyzeSelected={() => analyze({ scope: "selected" }, "보고서 선정 기사 원문 검증")} /></div>}
       {visited.has("export") && !readOnly && <div hidden={tab !== "export"}><ExportTab pq={pq} selected={selected} rev={revOf(rows)} onDownload={download} busy={busy} /></div>}
     </div>

@@ -58,7 +58,7 @@ export function ArticleCard({ r, rank, priority, reasons, rejectReason, monitori
 
 export function RecommendTab({ rows, curation, target, onSet, onSelectAll, onRegenerate, onRefresh, busy }: {
   rows: Map<string, WeeklyRow>; curation: Curation; target: number; busy: boolean;
-  onSet: (ids: string[], s: ReportStatus) => void; onSelectAll: () => void; onRegenerate: (includeUnverified: boolean) => void; onRefresh: () => void;
+  onSet: (ids: string[], s: ReportStatus) => void; onSelectAll: () => void; onRegenerate: (includeUnverified: boolean, target?: number) => void; onRefresh: () => void;
 }) {
   const picks = curation.picks.map((p) => ({ p, r: rows.get(p.articleId) })).filter((x): x is { p: typeof x.p; r: WeeklyRow } => Boolean(x.r));
   const selectedPicks = picks.filter(({ r }) => r.reportStatus === "selected").length;
@@ -76,6 +76,11 @@ export function RecommendTab({ rows, curation, target, onSet, onSelectAll, onReg
           {curation.needsCheck.length > 0 && <><span className="mx-1.5 text-slate-300">|</span><span className="text-amber-700">확인 필요 {curation.needsCheck.length}건 별도 보관</span></>}
         </div>
         {!readOnly && <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-1.5 text-[13px] text-slate-500">추천 개수
+            <select value={curation.target} disabled={busy} onChange={(e) => onRegenerate(curation.includeUnverified, Number(e.target.value))} className="h-8 rounded-lg border border-slate-300 bg-surface-2 px-1.5 text-[13px] text-slate-700">
+              {[...new Set([12, 20, 30, 50, 100, curation.target])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n}건</option>)}
+            </select>
+          </label>
           <label className="flex items-center gap-1.5 text-[13px] text-slate-500">
             <input type="checkbox" checked={curation.includeUnverified} disabled={busy} onChange={(e) => onRegenerate(e.target.checked)} />발행일 미확인 기사 포함
           </label>
@@ -112,7 +117,7 @@ export function RecommendTab({ rows, curation, target, onSet, onSelectAll, onReg
       {picks.length > 0 && (
         <p className="flex items-start gap-1.5 text-[13px] text-slate-500">
           <Info className="mt-0.5 h-4 w-4 shrink-0" />
-          추천은 점수 상위 순이 아니라 수주 가능성·대형 투자·경쟁사 실적·기술·정책의 우선순위와 지역 다양성, 동일 프로젝트 중복, 지난 2주 보고 여부를 함께 고려해 정했습니다. 선정 {selectedPicks}/{picks.length} · 기준 {target}건.
+          12건은 AI가 먼저 보여 주는 기본 수량일 뿐 상한이 아닙니다 — 나머지 유효 후보는 \u2018유효 후보\u2019 탭에서 모두 확인하고 메인으로 올릴 수 있습니다. 추천은 점수 상위 순이 아니라 수주 가능성·대형 투자·경쟁사 실적·기술·정책의 우선순위와 지역 다양성, 동일 프로젝트 중복, 지난 2주 보고 여부를 함께 고려해 정했습니다. 선정 {selectedPicks}/{picks.length} · 기준 {target}건.
         </p>
       )}
     </div>

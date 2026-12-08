@@ -176,7 +176,8 @@ export async function loadWeekly(p: Period): Promise<WeeklyView> {
     .sort((a, b) => b.score - a.score);
 
   // weekly curation: computed once per period and saved (recomputed on request via "AI 추천 다시 생성")
-  const target = Math.max(5, Math.min(30, settings.weekly.recommendCount || 12));
+  // AI 핵심 추천 개수: 기본 12(설정값). 사용자가 '추천 개수'를 늘리면 저장된 추천의 target 을 따른다 (상한 100: 선정·후보 개수 상한이 아님)
+  const target = Math.max(5, Math.min(100, report.curation?.target ?? (settings.weekly.recommendCount || 12)));
   // saved curations from older rules (rule-summary era) are discarded and recomputed — no stale recommendations
   let curation = report.curation && report.curation.version === CURATION_VERSION ? report.curation : null;
   if (!report.v2) {

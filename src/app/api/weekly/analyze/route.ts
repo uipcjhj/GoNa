@@ -16,7 +16,7 @@ export async function POST(req: Request) {
     ids: Array.isArray(body.ids) ? (body.ids as unknown[]).filter((x): x is string => typeof x === "string").slice(0, 30) : undefined,
     scope: body.scope === "selected" ? "selected" : body.scope === "auto" ? "auto" : body.scope === "all" ? "all" : undefined,
     // 전체 기사 AI 요약: 한 번에 처리할 건수 (시험 요약 5건 / 배치 10~20건), 최대 300
-    limit: body.scope === "all" && Number(body.limit) > 0 ? Math.min(300, Math.floor(Number(body.limit))) : undefined,
+    limit: (body.scope === "all" || body.scope === "auto") && Number(body.limit) > 0 ? Math.min(500, Math.floor(Number(body.limit))) : undefined,
   });
   if (created || resumed) after(() => driveJob(job.id, new URL(req.url).origin));
   return NextResponse.json({ job, created, resumed, busy: !created && !resumed });

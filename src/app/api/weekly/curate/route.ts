@@ -30,7 +30,7 @@ export async function POST(req: Request) {
     await saveReport(report);
     return NextResponse.json({ ok: true, selected: n });
   }
-  const target = Math.max(5, Math.min(30, Number(body.target) || settings.weekly.recommendCount || 12));
+  const target = Math.max(5, Math.min(100, Number(body.target) || report.curation?.target || settings.weekly.recommendCount || 12));
   const view = await loadWeekly(period);
   const curation = await computeCuration(period, view.rows, settings.weekly.rejectCount ?? 8, target, Boolean(body.includeUnverified));
   const fresh = await getReport(period);

@@ -24,6 +24,19 @@ function amountText(r: WeeklyRow) {
 
 const POLICY_REL = /(물류|자동화|로봇|스마트|제조|공장|생산|투자|AI|인공지능|반도체|배터리|항만|공항|공급망|logistics|automation|robot|factory|plant|manufactur)/i;
 export const MIN_PICK_SCORE = 60;
+export const MIN_CANDIDATE_SCORE = 25; // 이 점수 미만은 '업계 관련성 낮음'으로 실제 제외(사유 기록, 삭제 아님)
+export type ExcludeKind = "period" | "duplicate" | "irrelevant" | "ai_exclude" | "previous_week" | "no_access";
+export type CandidateKind = "invest" | "competitor" | "tech" | "market" | "policy";
+export const CANDIDATE_KIND_LABEL: Record<CandidateKind, string> = { invest: "투자·증설", competitor: "경쟁사", tech: "기술·로봇", market: "시장·고객사", policy: "정책" };
+/** 후보 기사의 업계동향 성격 (필터용): 투자·증설 / 경쟁사 / 기술·로봇 / 시장·고객사 / 정책 */
+export function candidateKind(r: WeeklyRow): CandidateKind {
+  const sub = r.detail?.sub ?? "";
+  if (r.detail?.group === "competitor") return "competitor";
+  if (sub === "정책·지원" || r.categories.includes("policy")) return "policy";
+  if (r.judgment?.isNewProject || /투자|증설|신설|확장|스마트창고|제조물류/.test(sub)) return "invest";
+  if (r.categories.includes("tech") || /(로봇|자동화|기술|피지컬|스마트팩토리|자율|AI)/.test(sub)) return "tech";
+  return "market";
+}
 const HARD_LOW = /(에너지|ESG|광고|전시회|행사|수상|실적 발표)/;
 const PRIORITY_REGION = /폴란드|헝가리|체코|슬로바키아|루마니아|독일|네덜란드|스페인|이탈리아|영국|프랑스|베트남|인도네시아|태국|말레이시아|싱가포르|필리핀|아랍에미리트|UAE|호주/;
 
@@ -74,13 +87,15 @@ function rejectReason(r: WeeklyRow, why: "duplicate" | "balance" | "rank"): stri
 }
 
 /** v4: candidates are ranked even before Gemini verification (flagged 검증 전); verified ones rank first. Export / approval still warn. */
-export const CURATION_VERSION = "c5";
+export const CURATION_VERSION = "c7";
 
 export function curate(rows: WeeklyRow[], o: CurateOptions): Curation {
   const same = storyMatcher([...rows.map((r) => r.titleKo ?? r.title), ...o.previous.map((p) => p.title)]);
   const titleOf = (r: WeeklyRow) => r.titleKo ?? r.title;
-  const needsCheck: Curation["needsCheck"] = [];
-  const aiExcluded: Curation["rejects"] = [];
+  // 검증 대기(원문·날짜 미확인, 관련성은 있음)와 실제 제외(기간 외·중복·무관·AI 제외) — 숨기지 않고 사유와 함께 모두 기록한다 (수량 상한 없음)
+  const pending: NonNullable<Curation["pending"]> = [];
+  const excluded: NonNullable<Curation["excluded"]> = [];
+  const exclude = (r: WeeklyRow, kind: ExcludeKind, reason: string, score?: number) => excluded.push({ articleId: r.id, kind, reason, ...(score != null ? { score } : {}) });
   const dateCheck: { id: string; score: number }[] = [];
   let excludedPrevious = 0;
   let pendingAI = 0;
@@ -89,13 +104,20 @@ export function curate(rows: WeeklyRow[], o: CurateOptions): Curation {
   const eligible: (WeeklyRow & { _p: ReturnType<typeof curationPriority> })[] = [];
   for (const r of pool) {
     const p = curationPriority(r);
-    if (r.detail!.group === "review") { if ((r.relevance ?? 0) >= 40) needsCheck.push({ articleId: r.id, reason: "카테고리 확인 필요" }); continue; }
-    if (r.dateStatus !== "verified" && !o.includeUnverified) {
-      if (p.score >= 50 && (r.inPeriod || !r.publishedAt)) dateCheck.push({ id: r.id, score: p.score });
-      if (p.score >= 55) needsCheck.push({ articleId: r.id, reason: r.viaGoogleNews ? "발행일 미확인 (Google News 검색일만 있음 — 원문 확인 필요)" : "발행일 미확인" });
+    if (r.detail!.group === "review") {
+      if ((r.relevance ?? 0) >= 40) pending.push({ articleId: r.id, reason: "구분 확인 필요 (카테고리 자동 판단 불가)", score: p.score });
+      else exclude(r, "irrelevant", `업계 관련성 낮음 (관련도 ${r.relevance ?? 0}, 구분 불가)`, p.score);
       continue;
     }
-    if (r.publishedAt && !r.inPeriod) { if (p.score >= 55) needsCheck.push({ articleId: r.id, reason: "조사 기간 외 발행" }); continue; }
+    if (r.publishedAt && !r.inPeriod) { exclude(r, "period", "조사 기간 밖에 발행된 기사", p.score); continue; }
+    if (r.dateStatus !== "verified" && !o.includeUnverified) {
+      // 원문 게재일 미확인: 관련성이 있으면 숨기지 않고 '검증 대기'로 보여 준다 (검증 후 유효 후보 또는 제외로 이동)
+      if (p.score >= MIN_CANDIDATE_SCORE) {
+        pending.push({ articleId: r.id, reason: r.viaGoogleNews ? "발행일 미확인 (Google News 검색일만 있음 — 원문 확인 필요)" : "발행일 미확인 — 원문 확인 필요", score: p.score });
+        if (p.score >= 50 && (r.inPeriod || !r.publishedAt)) dateCheck.push({ id: r.id, score: p.score });
+      } else exclude(r, "irrelevant", `업계 관련성 낮음 (점수 ${p.score}, 게재일 미확인)`, p.score);
+      continue;
+    }
     // not yet verified by Gemini: still a candidate (ranked lower, flagged) — the list is never left empty just because analysis has not run
     if (!r.gate.aiDone) {
       pendingAI++;
@@ -103,14 +125,14 @@ export function curate(rows: WeeklyRow[], o: CurateOptions): Curation {
       p.reasons.push(r.aiStatus === "failed" ? "AI 분석 실패 — 재분석 필요" : r.aiStatus === "insufficient_source" ? "원문 부족 — 원문 복원·본문 입력 필요" : r.aiStatus === "needs_review" ? "사용자 검토 필요" : "Gemini 원문 검증 전 (키워드 예비 분류)");
     } else p.score += 6; // verified: facts, 4-line summary and category come from the article body
     if (r.ai?.reportType === "exclude") {
-      aiExcluded.push({ articleId: r.id, reason: `보고 제외 (AI 판단): ${r.ai.excludeReason || "광고·홍보·관련성 낮음"}`, detail: r.ai.titleKo || r.title, monitoring: false });
+      exclude(r, "ai_exclude", `보고 제외 (AI 판단): ${r.ai.excludeReason || "광고·홍보·관련성 낮음"}`, p.score);
       continue;
     }
     // previously reported story: only a real follow-up (tender / groundbreaking) may be selected again
     const prev = o.previous.find((x) => x.id === r.id || same(titleOf(r), x.title));
     if (prev) {
       const followUp = FOLLOW_UP.test(titleOf(r)) && !FOLLOW_UP.test(prev.title);
-      if (!followUp) { excludedPrevious++; continue; }
+      if (!followUp) { excludedPrevious++; exclude(r, "previous_week", `지난 보고서와 같은 기사·프로젝트 (${prev.title.slice(0, 30)})`, p.score); continue; }
       p.reasons.unshift("지난 보고 프로젝트의 실질적 후속 업데이트 (입찰·착공 등)");
     }
     eligible.push({ ...r, _p: p });
@@ -151,51 +173,49 @@ export function curate(rows: WeeklyRow[], o: CurateOptions): Curation {
     return { articleId: r.id, rank: i + 1, reasons, priority: r._p.score };
   });
 
-  // reference candidates (후보 탈락): best non-picked items, keeping policy/competitor monitoring value visible
-  const rest = eligible.filter((r) => !picks.includes(r) && r._p.score >= 25);
+  // 유효 업계동향 후보(= 엑셀 '후보 탈락 리스트'): 메인에 오르지 않은 검증 완료 적격 기사 전체. 개수 상한 없음, 중요도순.
+  // 같은 이야기의 중복 기사는 대표 1건만 후보로 두고 나머지는 '실제 제외(중복)'로 기록한다.
   const monitoring = (r: WeeklyRow) => r.detail?.group === "competitor" || r.detail?.sub === "정책·지원";
-  const n = Math.max(5, Math.min(10, o.rejectCount));
-  const chosen: typeof rest = [];
-  const seen = (r: WeeklyRow) => chosen.some((c) => same(titleOf(c), titleOf(r)));
-  for (const r of rest.filter(monitoring)) { if (chosen.length >= 3) break; if (!seen(r)) chosen.push(r); }
-  for (const r of rest) { if (chosen.length >= n) break; if (!chosen.includes(r) && !seen(r)) chosen.push(r); }
-  chosen.sort((a, b) => b._p.score - a._p.score);
+  const chosen: typeof eligible = [];
+  const sorted = [...eligible].filter((r) => !picks.includes(r) && !excluded.some((x) => x.articleId === r.id)).sort((a, b) => b._p.score - a._p.score);
+  for (const r of sorted) {
+    if (r._p.score < MIN_CANDIDATE_SCORE) { exclude(r, "irrelevant", `업계 관련성 낮음 (점수 ${r._p.score})`, r._p.score); continue; }
+    if (r.judgment?.lowValueType && /^(광고·홍보|에너지)/.test(r.judgment.lowValueType) && r.detail?.group !== "competitor") { exclude(r, "irrelevant", `업계 관련성 낮음 (${r.judgment.lowValueType})`, r._p.score); continue; }
+    const dupOf = [...picks, ...chosen].find((c) => (r.dupGroup && c.dupGroup === r.dupGroup) || (r.opportunityId && c.opportunityId === r.opportunityId) || same(titleOf(r), titleOf(c)) || sameCompetitorStory(r, c));
+    if (dupOf) { exclude(r, "duplicate", `동일 내용 중복 (대표: ${titleOf(dupOf).slice(0, 36)})`, r._p.score); continue; }
+    chosen.push(r);
+  }
+  // 검증 대기 목록도 같은 이야기는 대표 1건만 남기고 나머지는 '실제 제외(중복)'으로 기록 (검증 대기가 같은 기사로 부풀지 않도록)
+  const poolById = new Map(pool.map((r) => [r.id, r]));
+  const keptPending: typeof pending = [];
+  for (const x of [...pending].sort((a, b) => b.score - a.score)) {
+    const r = poolById.get(x.articleId)!;
+    const rep = keptPending.find((k) => { const c = poolById.get(k.articleId)!; return (r.dupGroup && c.dupGroup === r.dupGroup) || (r.opportunityId && c.opportunityId === r.opportunityId) || same(titleOf(r), titleOf(c)) || sameCompetitorStory(r, c); });
+    if (rep) exclude(r, "duplicate", `동일 내용 중복 (대표: ${titleOf(poolById.get(rep.articleId)!).slice(0, 36)})`, x.score);
+    else keptPending.push(x);
+  }
+  pending.length = 0;
+  pending.push(...keptPending);
   const rejects: Curation["rejects"] = chosen.map((r) => ({
     articleId: r.id,
     reason: rejectReason(r, skipped.get(r.id) ?? "rank"),
     detail: r._p.reasons.slice(0, 3).join(" · "),
     monitoring: monitoring(r),
+    score: r._p.score,
+    kind: candidateKind(r),
   }));
-  // keep at least 5 reference candidates: fill with the strongest "확인 필요" items (date not confirmed) — never padded with irrelevant news
-  if (rejects.length < 5) {
-    const byId = new Map(pool.map((r) => [r.id, r]));
-    const extra = needsCheck
-      .map((x) => ({ x, r: byId.get(x.articleId) }))
-      .filter((v): v is { x: (typeof needsCheck)[number]; r: WeeklyRow } => Boolean(v.r) && !rejects.some((j) => j.articleId === v.x.articleId))
-      .map((v) => ({ ...v, p: curationPriority(v.r) }))
-      .filter((v) => v.p.score >= 55)
-      .sort((a, b) => b.p.score - a.p.score);
-    for (const v of extra) {
-      if (rejects.length >= 5) break;
-      if (rejects.some((j) => same(titleOf(byId.get(j.articleId)!), titleOf(v.r)))) continue;
-      rejects.push({ articleId: v.r.id, reason: "발행일 미확인 (원문 확인 필요)", detail: v.p.reasons.slice(0, 3).join(" · "), monitoring: monitoring(v.r) });
-    }
-  }
-
-  for (const x of aiExcluded) { if (rejects.length >= 10) break; rejects.push(x); }
   // one article per story (representative = highest priority): analysing duplicates would only waste the free API quota
   const rankedRows: typeof eligible = [];
-  for (const r of [...eligible].filter((x) => !aiExcluded.some((e) => e.articleId === x.id)).sort((a, b) => b._p.score - a._p.score)) {
+  for (const r of [...eligible].filter((x) => !excluded.some((e) => e.articleId === x.id)).sort((a, b) => b._p.score - a._p.score)) {
     if (rankedRows.some((p) => (r.dupGroup && p.dupGroup === r.dupGroup) || (r.opportunityId && p.opportunityId === r.opportunityId) || same(titleOf(r), titleOf(p)) || sameCompetitorStory(r, p))) continue;
     rankedRows.push(r);
-    if (rankedRows.length >= 60) break;
   }
   const rankedIds = rankedRows.map((r) => r.id);
   dateCheck.sort((a, b) => b.score - a.score);
   const typeOf = (r: (typeof picks)[number]) => r.ai?.reportType ?? (r.detail?.group === "competitor" ? "competitor" : "trend");
   return {
     ranked: rankedIds,
-    dateCheck: dateCheck.slice(0, 80).map((x) => x.id),
+    dateCheck: dateCheck.slice(0, 300).map((x) => x.id),
     version: CURATION_VERSION,
     shortfall: Math.max(0, o.target - picks.length),
     pendingAI,
@@ -205,7 +225,10 @@ export function curate(rows: WeeklyRow[], o: CurateOptions): Curation {
     includeUnverified: o.includeUnverified,
     picks: pickEntries,
     rejects,
-    needsCheck: needsCheck.slice(0, 40),
+    needsCheck: pending.map((x) => ({ articleId: x.articleId, reason: x.reason })),
+    pending: pending.sort((a, b) => b.score - a.score),
+    excluded,
+    counts: { candidates: rejects.length, pending: pending.length, excluded: excluded.length },
     excludedPrevious,
     balance: {
       global: picks.filter((p) => p.detail!.group === "global").length,

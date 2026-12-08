@@ -242,7 +242,7 @@ describe("기사 선정", () => {
   test("광고·홍보로 판단된 기사는 추천하지 않는다", () => {
     const c = curate([row({ id: "ad", title: "Diwali campaign", ai: aiResult({ reportType: "exclude", excludeReason: "제품 광고 캠페인" }), ...base })], { target: 12, rejectCount: 5, includeUnverified: false, previous: [] });
     assert.equal(c.picks.length, 0);
-    assert.ok(c.rejects.some((r) => r.articleId === "ad" && r.reason.includes("광고")));
+    assert.ok(c.excluded?.some((r) => r.articleId === "ad" && r.kind === "ai_exclude" && r.reason.includes("광고")), "AI 제외는 사유와 함께 실제 제외 목록에 기록");
   });
   test("같은 프로젝트 중복 보도는 대표 기사 1건만", () => {
     const titles = ["Kia Plans $1 . 5 Billion Andhra Pradesh Expansion", "Kia India Plans $1.5 Billion Investment in Andhra Pradesh – Production Capacity Could Rise", "Kia plans $1.5 billion investment to expand Andhra Pradesh plant"];

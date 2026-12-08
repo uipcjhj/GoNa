@@ -91,7 +91,7 @@ export async function startJob(trigger: Job["trigger"], mode: Job["mode"] = "col
     range,
     status: "running",
     phase: mode === "collect" || mode === "quick" || mode === "weekly" ? "discover" : "analyze",
-    deadlineAt: new Date(Date.now() + (mode === "quick" ? QUICK.totalSeconds * 1000 : (options?.scope === "all" ? 90 : Math.max(5, settings.maxJobMinutes || 20)) * 60_000)).toISOString(),
+    deadlineAt: new Date(Date.now() + (mode === "quick" ? QUICK.totalSeconds * 1000 : (options?.scope === "all" || (options?.scope === "auto" && options.limit) ? 90 : Math.max(5, settings.maxJobMinutes || 20)) * 60_000)).toISOString(),
     timeLimited: false,
     step: "작업 준비 중",
     failedSources: [],
@@ -137,7 +137,7 @@ export async function startJob(trigger: Job["trigger"], mode: Job["mode"] = "col
     // explicit request (checked articles / 보고서 선정 전체): only those articles; failed ones are retried, completed ones reused
     // scope "auto": selected articles + the top-ranked recommendation candidates (run automatically after collection / 추천 생성)
     const bulk = options?.scope === "all" && geminiConfigured();
-    const explicit = bulk ? [] : options?.ids?.length ? options.ids : options?.scope === "selected" ? [...selected] : options?.scope === "auto" ? await autoCandidates(range, settings, selected) : null;
+    const explicit = bulk ? [] : options?.ids?.length ? options.ids : options?.scope === "selected" ? [...selected] : options?.scope === "auto" ? await autoCandidates(range, settings, selected, options.limit) : null;
     const order = new Map((explicit ?? []).map((id, i) => [id, i]));
     // scope "all": 전체 기사 AI 요약 — 주간 내 모든 기사(중복 제외, 필터 제외 포함)가 대상. 추천·선정·원문 검증과 무관하며, 이미 분석된 기사는 재사용
     const bulkList = bulk ? bulkCandidates(inRange, { start: range.start, end: range.end }, { retryFailed: Boolean(options?.retryFailed), limit: options?.limit, priorityIds: await autoCandidates(range, settings, selected).catch(() => []), selectedIds: selected }) : null;
@@ -586,14 +586,14 @@ async function supplementStep(job: Job, settings: Settings, oppId: string, ctx: 
 
 /** Weekly: for important paywalled articles, look for a free/official article on the same story. */
 /** Selected + top-ranked candidates of the week (curation is recomputed so new articles are included). */
-async function autoCandidates(range: NonNullable<Job["range"]>, settings: Settings, selected: Set<string>): Promise<string[]> {
+async function autoCandidates(range: NonNullable<Job["range"]>, settings: Settings, selected: Set<string>, limit?: number): Promise<string[]> {
   const p = resolvePeriod({ p: "custom", start: range.startDate, end: range.endDate });
   const rep = await getStore().get<WeeklyReport>("reports", `${range.startDate}_${range.endDate}`);
   if (rep?.curation) { rep.curation = null; await getStore().upsert("reports", [rep]); }
   let v = await loadWeekly(p);
   // step 1 (no Gemini): confirm publisher URL + publication date of high-priority candidates whose date is only a search date
   // 게재일이 검색일뿐인 상위 후보 전체(최대 80건, 점수 순)를 4건씩 병렬로 확인 — 같은 사이트는 source.ts 가 순차·간격 유지, 시간 상한 4분
-  const check = (v.curation.dateCheck ?? []).slice(0, 80);
+  const check = (v.curation.dateCheck ?? []).slice(0, limit ? Math.min(limit, 300) : 80);
   if (check.length) {
     const arts = await getArticles(check);
     let blocked = 0;
@@ -611,7 +611,9 @@ async function autoCandidates(range: NonNullable<Job["range"]>, settings: Settin
     if (rep2?.curation) { rep2.curation = null; await getStore().upsert("reports", [rep2]); }
     v = await loadWeekly(p);
   }
-  return [...new Set([...selected, ...(v.curation.ranked ?? [])])].slice(0, Math.max(10, settings.weekly.aiPerRun ?? 30));
+  // 요약·검증 순서: 보고서 선정 → AI 추천/유효 후보(중요도순) → 검증 대기. 한 번에 처리하는 양(limit, 기본 aiPerRun)만 API 보호용으로 제한하고, 나머지는 '이어서'로 계속 처리한다
+  const order = [...new Set([...selected, ...(v.curation.ranked ?? []), ...(v.curation.pending ?? []).map((x) => x.articleId)])];
+  return order.slice(0, limit ?? Math.max(10, settings.weekly.aiPerRun ?? 30));
 }
 
 async function weeklyAlternatives(job: Job, settings: Settings, ctx: { opps: Opportunity[]; articles: Article[] }) {

@@ -4,6 +4,7 @@ import type { Curation } from "@/lib/types";
 import type { WeeklyRow } from "./view";
 import { ORDER_ROOM_LABEL, SUPPLIER_LABEL } from "./taxonomy";
 import { effectiveOf } from "./effective";
+import { rowIssues } from "./qa";
 
 export interface ExportRow {
   id: string; order: number; label: string; date: string; dateWarning: boolean; title: string; media: string; url: string;
@@ -43,7 +44,8 @@ export function buildExport(rows: WeeklyRow[], curation: Curation | null, onlyId
   const rejects = (curation?.rejects ?? [])
     .map((x) => ({ x, r: byId.get(x.articleId) }))
     .filter((v): v is { x: Curation["rejects"][number]; r: WeeklyRow } => Boolean(v.r) && v.r!.reportStatus !== "selected" && !selected.some((s) => s.id === v.r!.id))
-    .slice(0, 10)
+    // 후보 탈락 리스트 = 메인에 선정되지 않은 검증 완료 적격 기사 전체 (개수 상한 없음, 중요도순). 원문·게재일 미검증 기사는 검증 대기 목록에서 관리
+    .filter(({ r }) => !rowIssues(r).some((i) => i.blocking))
     .map(({ x, r }, i) => ({ ...base(r, i + 1), reason: x.monitoring ? `${x.reason} (모니터링 가치 있음)` : x.reason }));
 
   // 잠재 수주기회: report/candidate articles linked to an opportunity or with a new-project order window
@@ -51,7 +53,6 @@ export function buildExport(rows: WeeklyRow[], curation: Curation | null, onlyId
   const opportunities = rows
     .filter((r) => candidateIds.has(r.id) && r.detail?.group !== "competitor" && ((r.oppScore ?? 0) >= 45 || r.judgment?.winPotential === "high" || (r.judgment?.isNewProject && r.judgment.orderRoom === "yes")))
     .sort((a, b) => (b.oppScore ?? 0) - (a.oppScore ?? 0))
-    .slice(0, 15)
     .map((r, i) => ({
       ...base(r, i + 1),
       score: r.oppScore,

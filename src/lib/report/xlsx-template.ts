@@ -176,7 +176,8 @@ export async function checkWorkbookStructure(buf: Buffer): Promise<string[]> {
     const sx = async (z: JSZip) => z.file("xl/worksheets/sheet1.xml")!.async("string");
     const [ts, os] = [await sx(t), await sx(o)];
     for (const [name, re] of [["열 너비(cols)", /<cols>[\s\S]*?<\/cols>/], ["셀 병합(mergeCells)", /<mergeCells[\s\S]*?<\/mergeCells>/], ["인쇄 설정(pageSetup)", /<pageSetup[^>]*\/>/], ["틀 고정(sheetViews)", /<sheetViews>[\s\S]*?<\/sheetViews>/]] as [string, RegExp][]) {
-      const a = ts.match(re)?.[0] ?? "", b = os.match(re)?.[0] ?? "";
+      const norm = (x: string) => x.replace(/(<sheetView\b[^>]*?) topLeftCell="[^"]*"/, "$1"); // 열 때 맨 위에서 시작하도록 스크롤 위치만 초기화하는 것은 정상
+      const a = norm(ts.match(re)?.[0] ?? ""), b = norm(os.match(re)?.[0] ?? "");
       if (a !== b && !(name === "셀 병합(mergeCells)")) errors.push(`${name}이(가) 원본 양식과 다릅니다`);
     }
     const strings = sharedStrings(await o.file("xl/sharedStrings.xml")!.async("string")).join("|");
