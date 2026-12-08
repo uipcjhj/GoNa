@@ -217,6 +217,17 @@ export interface ReportItem {
  *  no_text = 페이지는 열렸지만 기사 본문 추출 실패 · google_blocked / google_unresolved = Google News 링크 복원 실패 · manual = 사용자 입력 본문 */
 export type BodyStatus = "ok" | "network_error" | "robots_blocked" | "http_error" | "no_text" | "google_blocked" | "google_unresolved" | "manual";
 export interface SupportSource { url: string; title: string; kind: "official_press" | "other_media"; status: BodyStatus; chars: number; addedBy: "user" | "search"; checkedAt: string }
+/** 원문 검증 결과: ok = 원문 게재일 확인(유효 후보로 이동) · partial = 원문은 열렸으나 게재일 메타데이터 없음 · failed = 접속·복원 실패 */
+export interface ArticleVerify {
+  attempts: number;
+  lastAt: string;
+  status: "ok" | "partial" | "failed";
+  reason: string; // 사람이 읽는 결과·실패 사유
+  cause: "none" | "environment" | "site" | "google" | "no_date" | "robots"; // environment = 접속 환경(DNS·차단) 문제 가능 — 운영 환경에서 재시도 / site = 원문 삭제·오류
+  facts?: string[]; // 제목과 원문 대조 결과 (금액·기업·위치·단계)
+  support?: string[]; // 대체 근거(공식 보도자료·다른 매체) URL
+}
+
 export interface SourceTrace {
   originalUrl: string; // 수집 당시 URL (Google News 경유 포함)
   resolvedUrl: string | null; // 실제 언론사 기사 URL (보고서 표기용)
@@ -363,6 +374,7 @@ export interface Article {
   feedbackAt: string | null;
   weekly?: WeeklyAnalysis | null;
   manualBody?: string | null; // 사용자가 직접 입력한 원문 본문 (원문 접근 실패 시)
+  verify?: ArticleVerify | null; // 검증 대기 기사의 원문 검증 기록 (시도 횟수·결과·실패 사유·원문 대조)
   sourceTrace?: SourceTrace | null; // 원문 복원·본문 추출 기록 (원본 URL, 해결된 URL, 상태·실패 이유, 보조 근거)
   report?: ReportAnalysis | null; // 보고서용 Gemini 원문 검증 분석 (v3) — 규칙 기반 요약과 분리
   viaGoogleNews?: boolean; // link is a Google News redirect; original URL not machine-resolvable
@@ -480,7 +492,7 @@ export interface Job {
   log: JobLog[];
   error: string | null;
   slices: number;
-  options?: { retryFailed?: boolean; ids?: string[]; scope?: "selected" | "auto" | "all"; resume?: "continue" | "failed"; limit?: number }; // weekly-analyze: explicit articles / 보고서 선정 전체 // weekly-analyze: also re-run failed / 원문 부족 articles
+  options?: { retryFailed?: boolean; ids?: string[]; scope?: "selected" | "auto" | "all" | "verify"; resume?: "continue" | "failed"; limit?: number }; // weekly-analyze: explicit articles / 보고서 선정 전체 // weekly-analyze: also re-run failed / 원문 부족 articles
   haltReason?: string | null; // stopped early (e.g. Gemini key / quota error) — remaining articles untouched
 }
 

@@ -24,6 +24,9 @@ export async function POST(req: Request) {
     if (!days?.length) {
       const done = await getJob(job.id);
       if (done && done.status !== "running" && done.status !== "cancelled" && done.status !== "failed") {
+        // 1) 검증 대기 원문 검증(Gemini 불필요, 투자·증설 우선) → 2) 상위 후보 Gemini 검증·요약
+        const verify = await startJob("manual", "weekly-analyze", range, { scope: "verify", limit: 300 });
+        if (verify.created) await driveJob(verify.job.id, origin);
         const next = await startJob("manual", "weekly-analyze", range, { scope: "auto" });
         if (next.created) await driveJob(next.job.id, origin);
       }

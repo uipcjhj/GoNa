@@ -34,7 +34,29 @@ async function timed(url: string, init: RequestInit, ms = 12000): Promise<Respon
   try { return await fetch(url, { ...init, signal: ctrl.signal }); } finally { clearTimeout(t); }
 }
 
-export async function resolveGoogleNewsUrl(u: string): Promise<ResolveResult> {
+// Google 은 짧은 시간에 몰린 요청을 captcha 로 막거나 빈 응답을 준다 → 요청을 한 줄로 세워 간격을 두고, 차단되면 일정 시간 요청 자체를 멈춘다.
+let gate: Promise<unknown> = Promise.resolve();
+let blockedUntil = 0;
+const GAP_MS = () => (process.env.GOOGLE_RESOLVE_GAP_MS !== undefined ? Number(process.env.GOOGLE_RESOLVE_GAP_MS) || 0 : 1200);
+export function resetGoogleGate() { gate = Promise.resolve(); blockedUntil = 0; }
+
+export function resolveGoogleNewsUrl(u: string): Promise<ResolveResult> {
+  const oid = articleId(u);
+  const offline = oid ? decodeOffline(oid) : null;
+  if (offline) return Promise.resolve({ url: offline, method: "offline" }); // 네트워크가 필요 없는 복원은 대기열을 거치지 않는다
+  const run = gate.catch(() => undefined).then(async () => {
+    if (Date.now() < blockedUntil) return { url: null, reason: "google_blocked", note: "Google 차단 감지 후 대기 중 — 잠시 후 자동 재시도" } as ResolveResult;
+    let r = await resolveOnce(u);
+    if (r.url === null && r.reason === "decode_failed") { await new Promise((x) => setTimeout(x, 2500)); r = await resolveOnce(u); } // 일시적 빈 응답 1회 재시도
+    if (r.url === null && r.reason === "google_blocked") blockedUntil = Date.now() + 10 * 60_000;
+    await new Promise((x) => setTimeout(x, GAP_MS()));
+    return r;
+  });
+  gate = run;
+  return run;
+}
+
+async function resolveOnce(u: string): Promise<ResolveResult> {
   const id = articleId(u);
   if (!id) return { url: null, reason: "decode_failed", note: "Google News 기사 ID 없음" };
   const off = decodeOffline(id);

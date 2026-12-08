@@ -244,6 +244,13 @@ export function weeklyRules(a: Article, settings: Settings, opp: Opportunity | n
   return withV2(a, out, opp); // + 실무 분류체계 · 내부 판단 · 4줄 요약 (규칙 기반)
 }
 
+/** 사전 필터에서 제외됐지만 시설(공장·물류센터·공항·항만)과 자동화·투자 행동이 함께 나온 기사는 후보 풀로 구제한다 (시장조사 홍보 제외). */
+const RESCUE_FAC = /(공장|물류센터|물류 ?허브|물류단지|창고|풀필먼트|플랜트|공항|항만|\bport\b|airport|warehouse|logistics (?:centre|center|hub|park)|distribution (?:centre|center)|fulfil?lment|factory|\bplant\b|gigafactory)/i;
+const RESCUE_ACT = /(자동화|로봇|무인|자율|AGV|AMR|automat|robot|autonomous|launch|opens|expan|invest|신설|증설|착공|구축|가동|확대|build)/i;
+export function rescueFiltered(a: Pick<Article, "title" | "sourceDomain" | "sourceName">): boolean {
+  return RESCUE_FAC.test(a.title) && RESCUE_ACT.test(a.title) && !isMarketResearchPR(a.title, a.sourceDomain, a.sourceName) && !/(시장 (규모|전망)|market (size|to reach|report)|forecast|CAGR|20\d\d년 전망)/i.test(a.title);
+}
+
 /** Weekly pre-filter score (category-aware), so policy/tech/competitor news is not dropped by the opportunity filter. */
 export function weeklyPreScore(title: string, desc: string | null): number {
   const text = `${title} ${desc ?? ""}`;
@@ -255,6 +262,7 @@ export function weeklyPreScore(title: string, desc: string | null): number {
   if (hits(title, KW.facilityInvest).length && detectIndustry(text) !== "Unknown") s += 2;
   if (Object.values(COMPETITOR_RULES).some((r) => r.ko.some((k) => title.includes(k)))) s += 3;
   s += projectSignal(title, desc).score;
+  if (RESCUE_FAC.test(title) && RESCUE_ACT.test(title)) s += 2; // 시설 + 자동화·투자 행동이 함께 나오면 필터를 통과
   return s;
 }
 

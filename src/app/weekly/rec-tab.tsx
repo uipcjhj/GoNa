@@ -11,8 +11,8 @@ export function importanceOf(priority: number) {
 }
 
 /** One readable card: title first, one core line, why it was recommended; details on demand. */
-export function ArticleCard({ r, rank, priority, reasons, rejectReason, monitoring, onSet, onRefresh }: {
-  r: WeeklyRow; rank?: number; priority?: number; reasons?: string[]; rejectReason?: string; monitoring?: boolean;
+export function ArticleCard({ r, rank, priority, reasons, reasonLabel = "추천 이유", rejectReason, monitoring, onSet, onRefresh }: {
+  r: WeeklyRow; rank?: number; priority?: number; reasons?: string[]; reasonLabel?: string; rejectReason?: string; monitoring?: boolean;
   onSet: (s: ReportStatus) => void; onRefresh: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -38,7 +38,7 @@ export function ArticleCard({ r, rank, priority, reasons, rejectReason, monitori
           <div className="mt-1"><DateMeta r={r} /></div>
           {lines.length ? <p className={cn("mt-2 text-sm leading-relaxed text-slate-700", !open && "line-clamp-2")}>{core}</p>
             : <p className="mt-2 text-sm text-amber-700">{r.aiStatus === "failed" ? "AI 분석 실패 — 요약 없음" : r.aiStatus === "insufficient_source" ? "원문 부족 — 요약 없음" : "Gemini 원문 검증 전 — 요약 없음"}</p>}
-          {reasons?.length ? <p className="mt-1.5 text-[13px] text-slate-500"><span className="text-slate-600">추천 이유</span> · {reasons.slice(0, 3).join(" · ")}</p> : null}
+          {reasons?.length ? <p className="mt-1.5 text-[13px] text-slate-500"><span className="text-slate-600">{reasonLabel}</span> · {reasons.slice(0, 4).join(" · ")}</p> : null}
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-3">

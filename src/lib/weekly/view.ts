@@ -4,13 +4,14 @@ import { getArticles, getSettings, listArticles, listOpportunities } from "@/lib
 import { aiConfigured } from "@/lib/pipeline/analyze";
 import { normalizeTitle, tokens } from "@/lib/util/text";
 import { localDateStr } from "@/lib/util/week";
-import { dateStatus, weeklyRules } from "./classify";
+import { dateStatus, rescueFiltered, weeklyRules } from "./classify";
 import { withV2 } from "./taxonomy";
 import { daysOf, type Period } from "./period";
 import { getReport, previousReports, saveReport } from "./report";
 import { runQa, type QaResult } from "./qa";
+import { weeklyMetrics, type WeeklyMetrics } from "./metrics";
 import { CURATION_VERSION, curate } from "./curate";
-import type { AccessType, Article, Curation, DateStatus, DetailCategory, Priority, RelevanceBreakdown, ReportAIStatus, ReportAnalysis, ReportItem, ReportStatus, SourceLevel, SourceTrace, SourceType, VerificationStatus, WeeklyAnalysis, WeeklyCategory, WeeklyJudgment, WeeklyReport } from "@/lib/types";
+import type { AccessType, Article, ArticleVerify, Curation, DateStatus, DetailCategory, Priority, RelevanceBreakdown, ReportAIStatus, ReportAnalysis, ReportItem, ReportStatus, SourceLevel, SourceTrace, SourceType, VerificationStatus, WeeklyAnalysis, WeeklyCategory, WeeklyJudgment, WeeklyReport } from "@/lib/types";
 import { REPORT_ANALYSIS_VERSION } from "@/lib/report/factcheck";
 import { getResume } from "@/lib/news/health";
 import { labelOf } from "./taxonomy";
@@ -43,6 +44,8 @@ export interface WeeklyRow {
   /** Gemini report analysis (null = not analysed with the current version) */
   ai: ReportAnalysis | null;
   aiStatus: ReportAIStatus | "none" | "outdated";
+  verify: ArticleVerify | null; // 원문 검증 기록 (검증 대기 해소)
+  rescued: boolean; // 사전 필터 제외였으나 시설+자동화·투자 신호로 후보 풀에 구제된 기사
   articleStatus: Article["status"];
   summaryState: SummaryState;
   /** report gates — all must pass (or the user approves) before an article goes into Excel/PPT without a warning */
@@ -65,6 +68,8 @@ export interface WeeklyView {
   breakdown: { period: number; duplicate: number; filtered: number; pending: number; listed: number };
   /** 필터 제외·오류 기사 (추천·KPI·보고서와 분리, 전체 목록에서만 표시) — 요약은 가능 */
   extraRows: WeeklyRow[];
+  /** 같은 기간·중복 제거 기준의 운영 지표 (수집·검증·후보·요약 — 서로 맞물리는 숫자) */
+  metrics: WeeklyMetrics;
   /** 중복으로 묶인 기사 (수집 기사 수에는 포함하지 않음, '중복' 필터에서만 열람) */
   dupRows: WeeklyRow[];
   /** 전체 기사 AI 요약 진행 현황 (요약 대상 = 기간 내 중복 제외 전체) */
@@ -94,7 +99,8 @@ export async function loadWeekly(p: Period): Promise<WeeklyView> {
     // (older records and rule improvements apply immediately, no network / API cost)
     // AI results are stored (v2 fields filled by rules if the AI run predates them); rule-based results are recomputed on read
     // 분석 대기(queued) 기사도 저장된 제목·발췌만으로 무료 규칙 분류를 해 추천 후보 풀에 포함한다 (분석 건수 상한 때문에 후보에서 빠지지 않도록)
-    const w = a.status !== "analyzed" && a.status !== "queued" ? null : memoRules(a, settingsKey, () => a.weekly?.mode === "ai" ? withV2(a, a.weekly, opp) : { ...weeklyRules(a, settings, opp), ...(a.weekly?.summaryLines.length ? { summaryLines: a.weekly.summaryLines } : {}) }, opp);
+    const rescued = a.status === "filtered" && rescueFiltered(a);
+    const w = a.status !== "analyzed" && a.status !== "queued" && !rescued ? null : memoRules(a, settingsKey, () => a.weekly?.mode === "ai" ? withV2(a, a.weekly, opp) : { ...weeklyRules(a, settings, opp), ...(a.weekly?.summaryLines.length ? { summaryLines: a.weekly.summaryLines } : {}) }, opp);
     const item = report.items[a.id];
     const auto = w?.primaryCategory ?? null;
     const ai = a.report && a.report.version === REPORT_ANALYSIS_VERSION ? a.report : null;
@@ -106,8 +112,8 @@ export async function loadWeekly(p: Period): Promise<WeeklyView> {
     const others = a.altSourceIds?.length ? "found" : a.altSearchedAt ? "none" : a.verification.access === "paywall" ? "not_searched" : null;
     // 필터 제외·오류 기사는 별도 목록. 단, 사용자가 직접 선정·보류·제외·승인한 기사는 보고서 흐름(편집·내보내기)에서 쓰이도록 rows에 포함
     const userActed = Boolean(item && (item.status !== "unreviewed" || item.approvedAt || item.edits));
-    (a.status === "duplicate" ? dupRows : (a.status === "filtered" || a.status === "error") && !userActed ? extraRows : rows).push({
-      articleStatus: a.status, summaryState: summaryStateOf(ai, Boolean(a.report)),
+    (a.status === "duplicate" ? dupRows : (a.status === "filtered" || a.status === "error") && !userActed && !rescued ? extraRows : rows).push({
+      verify: a.verify ?? null, rescued, articleStatus: a.status, summaryState: summaryStateOf(ai, Boolean(a.report)),
       id: a.id, url: a.url, title: a.title, titleKo: ai?.titleKo || w?.titleKo || null, sourceName: a.sourceName, sourceType: a.sourceType,
       publishedAt: a.publishedAt, dateStatus: ds, dateBasis: a.publishedAtBasis, kstDate: a.publishedAt ? localDateStr(a.publishedAt, tz) : null,
       inPeriod: inP(a.publishedAt), eventDate: w?.eventDate ?? a.analysis?.eventDate ?? null, reReport: Boolean(a.analysis?.flags.reReport),
@@ -191,7 +197,7 @@ export async function loadWeekly(p: Period): Promise<WeeklyView> {
     if (released) for (const r of rows) if (report.items[r.id]?.status === "unreviewed" && r.reportStatus === "selected") r.reportStatus = "unreviewed";
     await saveReport(report);
   }
-  if (!curation && rows.some((r) => r.analysis !== "pending")) {
+  if (!curation && rows.some((r) => r.detail)) { // 분석 대기 기사도 규칙 분류가 있으면 추천·후보·검증 대기를 계산한다
     curation = await computeCuration(p, rows, settings.weekly.rejectCount ?? 8, target, false);
     report.curation = curation;
     await saveReport(report);
@@ -207,7 +213,8 @@ export async function loadWeekly(p: Period): Promise<WeeklyView> {
     pending: arts.filter((a) => a.status === "queued" || a.status === "error").length,
     listed: rows.length,
   };
-  return { rows, extraRows, dupRows, summary, report, counts, missingDays, dayCounts, dupGroups, ai: aiConfigured(), hotWatch, curation: curation ?? emptyCuration(target), target, breakdown, resume: resumeRow && (resumeRow.failed.length || resumeRow.pending.length) ? { pending: resumeRow.pending.length, failed: resumeRow.failed.length, done: resumeRow.done.length, at: resumeRow.updatedAt } : null };
+  const fullCuration = curation ?? emptyCuration(target);
+  return { rows, extraRows, dupRows, metrics: weeklyMetrics(rows, extraRows, dupRows, fullCuration), summary, report, counts, missingDays, dayCounts, dupGroups, ai: aiConfigured(), hotWatch, curation: curation ?? emptyCuration(target), target, breakdown, resume: resumeRow && (resumeRow.failed.length || resumeRow.pending.length) ? { pending: resumeRow.pending.length, failed: resumeRow.failed.length, done: resumeRow.done.length, at: resumeRow.updatedAt } : null };
 }
 
 export function emptyCuration(target: number): Curation {

@@ -25,6 +25,9 @@ import { analyzeArticle, aiConfigured } from "./analyze";
 import { analyzeForReport, needsAnalysis } from "@/lib/report/factcheck";
 import { bulkCandidates, isHaltingError } from "@/lib/report/bulk";
 import { analyzeBatch } from "@/lib/report/batch";
+import { MAX_ATTEMPTS, verifyArticle, verifyDue } from "@/lib/report/verify";
+import { candidateKind } from "@/lib/weekly/curate";
+import type { WeeklyRow } from "@/lib/weekly/view";
 import { mergeTimings, takeTimings, timed, timingLine } from "@/lib/util/timing";
 import { readArticleSource } from "@/lib/report/source";
 import { loadWeekly } from "@/lib/weekly/view";
@@ -36,7 +39,7 @@ import type { WeeklyReport } from "@/lib/types";
 import { findMatch, mergeInto, newOpportunityFrom } from "./cluster";
 import { hashId, isHttpUrl, normalizeUrl, domainOf } from "@/lib/util/url";
 import { containsAny, jaccard, normalizeTitle } from "@/lib/util/text";
-import type { Article, Job, JobStats, Opportunity, Settings } from "@/lib/types";
+import type { Article, Curation, Job, JobStats, Opportunity, Settings } from "@/lib/types";
 
 const STALE_MS = 10 * 60_000;
 const emptyStats = (): JobStats => ({ queriesTotal: 0, queriesDone: 0, found: 0, newArticles: 0, duplicates: 0, filtered: 0, queued: 0, analyzed: 0, newOpportunities: 0, updatedOpportunities: 0, errors: 0 });
@@ -91,7 +94,7 @@ export async function startJob(trigger: Job["trigger"], mode: Job["mode"] = "col
     range,
     status: "running",
     phase: mode === "collect" || mode === "quick" || mode === "weekly" ? "discover" : "analyze",
-    deadlineAt: new Date(Date.now() + (mode === "quick" ? QUICK.totalSeconds * 1000 : (options?.scope === "all" || (options?.scope === "auto" && options.limit) ? 90 : Math.max(5, settings.maxJobMinutes || 20)) * 60_000)).toISOString(),
+    deadlineAt: new Date(Date.now() + (mode === "quick" ? QUICK.totalSeconds * 1000 : (options?.scope === "all" || options?.scope === "verify" || (options?.scope === "auto" && options.limit) ? 90 : Math.max(5, settings.maxJobMinutes || 20)) * 60_000)).toISOString(),
     timeLimited: false,
     step: "작업 준비 중",
     failedSources: [],
@@ -123,7 +126,19 @@ export async function startJob(trigger: Job["trigger"], mode: Job["mode"] = "col
     job.analyzeQueue = rules.slice(0, settings.maxAnalyzePerRun).map((a) => a.id);
     job.stats.queued = job.analyzeQueue.length;
   }
-  if (mode === "weekly-analyze" && range) {
+  if (mode === "weekly-analyze" && range && options?.scope === "verify") {
+    // 검증 대기 해소(Gemini 불필요): 투자·증설 → 그 밖의 유형 순, 같은 유형 안에서는 중요도순. 이미 성공했거나 시도 한도를 넘은 기사, 재시도 대기 중인 기사는 건너뛴다.
+    const p = resolvePeriod({ p: "custom", start: range.startDate, end: range.endDate });
+    const v = await loadWeekly(p);
+    const rowOf = new Map([...v.rows, ...v.extraRows].map((r) => [r.id, r]));
+    const pend = (v.curation.pending ?? []).map((x) => ({ x, r: rowOf.get(x.articleId) })).filter((y): y is { x: NonNullable<Curation["pending"]>[number]; r: WeeklyRow } => Boolean(y.r));
+    pend.sort((a, b) => Number(candidateKind(b.r) === "invest") - Number(candidateKind(a.r) === "invest") || b.x.score - a.x.score);
+    const arts = await getArticles(pend.map((y) => y.x.articleId));
+    const due = new Set(arts.filter((a) => verifyDue(a)).map((a) => a.id));
+    job.analyzeQueue = pend.map((y) => y.x.articleId).filter((id) => due.has(id)).slice(0, Math.min(500, options.limit ?? 300));
+    job.stats.queued = job.analyzeQueue.length;
+    log(job, "info", `검증 대기 원문 검증 — 대기 ${pend.length}건 중 대상 ${job.analyzeQueue.length}건 (투자·증설 우선, 이미 검증했거나 시도 ${MAX_ATTEMPTS}회를 넘은 ${pend.length - due.size}건 제외)`);
+  } else if (mode === "weekly-analyze" && range) {
     const inRange = (await listArticles({ sinceDays: Math.ceil((Date.now() - new Date(range.start).getTime()) / 86400_000) + 2 }))
       .filter((a) => !a.isDemo && (a.publishedAt ?? a.discoveredAt) >= range.start && (a.publishedAt ?? a.discoveredAt) < range.end);
     // queued articles always; with an AI key, only the most relevant non-AI candidates (protects the API quota).
@@ -446,6 +461,14 @@ async function processArticle(job: Job, id: string, settings: Settings, ctx: { o
   const [article] = await getArticles([id]);
   if (!article || (article.status !== "queued" && (job.mode === "collect" || job.mode === "weekly" || job.mode === "quick"))) return;
   try {
+    if (job.mode === "weekly-analyze" && job.options?.scope === "verify") {
+      const before = article.publishedAt;
+      const o = await verifyArticle(article);
+      await saveArticles([article]);
+      if (o.status === "failed") job.stats.errors++; else job.stats.analyzed++;
+      log(job, o.status === "failed" ? "warn" : "info", `${o.status === "ok" ? "게재일 확인" : o.status === "partial" ? "원문 열림·날짜 불명" : "검증 실패"}: ${article.title.slice(0, 50)} — ${o.reason}${o.dateConfirmed && before !== article.publishedAt ? ` (${before?.slice(0, 10)} → ${article.publishedAt?.slice(0, 10)})` : ""}`);
+      return;
+    }
     if (job.mode === "weekly-analyze" && (article.status === "analyzed" || job.options?.scope === "all" || Boolean(job.options?.ids?.length)) && article.status !== "duplicate" && geminiConfigured()) {
       if (job.haltReason) return;
       const r = await analyzeForReport(article, settings);
@@ -593,7 +616,7 @@ async function autoCandidates(range: NonNullable<Job["range"]>, settings: Settin
   let v = await loadWeekly(p);
   // step 1 (no Gemini): confirm publisher URL + publication date of high-priority candidates whose date is only a search date
   // 게재일이 검색일뿐인 상위 후보 전체(최대 80건, 점수 순)를 4건씩 병렬로 확인 — 같은 사이트는 source.ts 가 순차·간격 유지, 시간 상한 4분
-  const check = (v.curation.dateCheck ?? []).slice(0, limit ? Math.min(limit, 300) : 80);
+  const check = (v.curation.dateCheck ?? []).slice(0, 25); // 대량 확인은 verify 작업(재개 가능)이 맡고, 여기서는 요청이 길어지지 않게 25건만
   if (check.length) {
     const arts = await getArticles(check);
     let blocked = 0;
@@ -734,11 +757,11 @@ export async function runJobSlice(jobId: string, budgetMs: number): Promise<bool
       const ctx = { opps: await listOpportunities(), articles: (await listArticles({ sinceDays: 400 })).filter((a) => a.opportunityId) };
       // Gemini free tier: one report analysis at a time (calls are also paced inside the client)
       // 보고서 분석(Gemini): 10건 단위 묶음 — 원문은 병렬로 읽고, Gemini는 기사 여러 건을 한 번에 요약 (src/lib/report/batch.ts)
-      const reportMode = job.mode === "weekly-analyze" && geminiConfigured();
+      const reportMode = job.mode === "weekly-analyze" && geminiConfigured() && job.options?.scope !== "verify";
       // 서버리스(Vercel 무료: 요청당 최대 300초)에서는 작은 묶음(5건)으로 나누고, 새 묶음은 남은 시간이 충분할 때만 시작한다 (남은 기사는 다음 조각에서 이어서 처리)
       const serverless = Boolean(process.env.VERCEL);
       const smallHost = serverless || Boolean(process.env.RENDER); // 메모리 512MB 수준(Render 무료)도 작은 묶음
-      const CONCURRENCY = reportMode ? Math.max(smallHost ? 3 : 5, Math.min(20, Number(process.env.BULK_CHUNK) || (smallHost ? 5 : 10))) : quick ? 4 : 3;
+      const CONCURRENCY = reportMode ? Math.max(smallHost ? 3 : 5, Math.min(20, Number(process.env.BULK_CHUNK) || (smallHost ? 5 : 10))) : quick || job.options?.scope === "verify" ? 4 : 3;
       const margin = quick ? 3_000 : reportMode && serverless ? 100_000 : 20_000;
       while (job.analyzeIndex < job.analyzeQueue.length && Date.now() < deadline - margin && !job.haltReason) {
         const batch = job.analyzeQueue.slice(job.analyzeIndex, job.analyzeIndex + CONCURRENCY);

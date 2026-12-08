@@ -9,6 +9,7 @@ import { CANDIDATE_KIND_LABEL, candidateKind, type CandidateKind } from "@/lib/w
 import { cn } from "@/lib/utils";
 import { ArticleCard } from "./rec-tab";
 import { useReadOnly } from "./parts";
+import { MetricsPanel } from "./metrics-panel";
 
 const PAGE = 25;
 type Section = "cand" | "pending" | "excluded";
@@ -16,8 +17,8 @@ const KIND_FILTERS: { key: "all" | CandidateKind; label: string }[] = [{ key: "a
 const EXCLUDE_LABEL: Record<NonNullable<Curation["excluded"]>[number]["kind"], string> = { period: "기간 외", duplicate: "동일 내용 중복", irrelevant: "관련성 낮음", ai_exclude: "AI 제외", previous_week: "지난주 중복", no_access: "접근 불가" };
 const scopeOf = (r: WeeklyRow): "domestic" | "global" => (r.country === "South Korea" || r.detail?.group === "domestic" ? "domestic" : "global");
 
-export function RejectsTab({ rows, curation, onSet, onRefresh, onAnalyzeMore, busy }: {
-  rows: Map<string, WeeklyRow>; curation: Curation; onSet: (ids: string[], s: ReportStatus) => void; onRefresh: () => void; onAnalyzeMore?: () => void; busy?: boolean;
+export function RejectsTab({ rows, curation, onSet, onRefresh, onAnalyzeMore, onVerify, pq, rev, busy }: {
+  rows: Map<string, WeeklyRow>; curation: Curation; onSet: (ids: string[], s: ReportStatus) => void; onRefresh: () => void; onAnalyzeMore?: () => void; onVerify?: () => void; pq?: Record<string, string>; rev?: string; busy?: boolean;
 }) {
   const readOnly = useReadOnly();
   const [section, setSection] = useState<Section>("cand");
@@ -49,6 +50,7 @@ export function RejectsTab({ rows, curation, onSet, onRefresh, onAnalyzeMore, bu
 
   return (
     <div className="space-y-4">
+      {pq && onVerify && <MetricsPanel pq={pq} rev={rev ?? ""} onVerify={onVerify} busy={!!busy} />}
       <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="후보 구분">
         {sections.map((s) => (
           <button key={s.key} role="tab" aria-selected={section === s.key} onClick={() => { setSection(s.key); setPage(0); }} className={cn("rounded-full px-4 py-1.5 text-sm", section === s.key ? "bg-brand font-semibold text-brand-ink" : "bg-slate-100 text-slate-600 hover:text-slate-900")}>{s.label} <span className="tabular opacity-70">{s.n}</span></button>
@@ -70,7 +72,7 @@ export function RejectsTab({ rows, curation, onSet, onRefresh, onAnalyzeMore, bu
 
       <div className="space-y-3">
         {section === "cand" && (shown as typeof cand).map(({ x, r }) => <ArticleCard key={r.id} r={r} priority={x.score} rejectReason={x.reason} monitoring={x.monitoring} reasons={x.detail ? [x.detail] : undefined} onSet={(s) => onSet([r.id], s)} onRefresh={onRefresh} />)}
-        {section === "pending" && (shown as typeof pend).map(({ x, r }) => <ArticleCard key={r.id} r={r} priority={x.score} rejectReason={x.reason} onSet={(s) => onSet([r.id], s)} onRefresh={onRefresh} />)}
+        {section === "pending" && (shown as typeof pend).map(({ x, r }) => <ArticleCard key={r.id} r={r} priority={x.score} reasonLabel="원문 대조" reasons={r.verify?.facts} rejectReason={r.verify ? `검증 ${r.verify.attempts}회 · ${r.verify.status === "ok" ? "확인" : r.verify.status === "partial" ? "날짜 불명" : "실패"}: ${r.verify.reason}` : `${x.reason} (미검증)`} onSet={(s) => onSet([r.id], s)} onRefresh={onRefresh} />)}
         {section === "excluded" && (shown as typeof excl).map(({ x, r }) => (
           <div key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line bg-surface/70 px-4 py-2.5 text-sm">
             <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{EXCLUDE_LABEL[x.kind]}</span>
